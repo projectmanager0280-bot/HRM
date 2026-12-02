@@ -12,6 +12,7 @@ import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 
 export const createApp = () => {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(
