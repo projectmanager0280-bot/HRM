@@ -36,6 +36,15 @@ export const createApp = () => {
     })
   );
 
+  app.get('/', (_req, res) => {
+    res.json({
+      success: true,
+      service: 'PulseHR Enterprise HRM API',
+      health: '/api/v1/health',
+      docs: '/api-docs',
+    });
+  });
+
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
   app.use('/api/v1', routes);
 
