@@ -1,0 +1,45 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import compression from 'compression';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import swaggerUi from 'swagger-ui-express';
+import { env } from './config/env';
+import { swaggerSpec } from './config/swagger';
+import routes from './routes';
+import { errorHandler, notFoundHandler } from './middleware/error.middleware';
+
+export const createApp = () => {
+  const app = express();
+
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(
+    cors({
+      origin: env.corsOrigin.split(',').map((o) => o.trim()),
+      credentials: true,
+    })
+  );
+  app.use(compression());
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: true }));
+  app.use(cookieParser());
+
+  app.use(
+    rateLimit({
+      windowMs: env.rateLimitWindowMs,
+      max: env.rateLimitMax,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { success: false, message: 'Too many requests, please try again later.' },
+    })
+  );
+
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  app.use('/api/v1', routes);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+};

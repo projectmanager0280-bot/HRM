@@ -1,0 +1,16 @@
+{
+  "name": "hrm-enterprise",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Enterprise Human Resource Management (HRM) Platform",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "db:generate": "npm --prefix backend run prisma:generate",
+    "db:push": "npm --prefix backend run prisma:push",
+    "db:migrate": "npm --prefix backend run prisma:migrate",
+    "db:seed": "npm --prefix backend run prisma:seed",
+    "test:backend": "npm --prefix backend test"
+  }
+}
