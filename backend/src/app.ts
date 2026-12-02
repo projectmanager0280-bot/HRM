@@ -14,11 +14,34 @@ export const createApp = () => {
   const app = express();
   app.set('trust proxy', 1);
 
+  const allowedOriginPatterns = env.corsOrigin
+    .split(',')
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+
+  const isOriginAllowed = (origin: string): boolean => {
+    const normalized = origin.replace(/\/$/, '');
+    return allowedOriginPatterns.some((pattern) => {
+      if (pattern === '*') return true;
+      if (!pattern.includes('*')) return pattern === normalized;
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+      return new RegExp(`^${escaped}$`).test(normalized);
+    });
+  };
+
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(
     cors({
-      origin: env.corsOrigin.split(',').map((o) => o.trim()),
+      origin: (origin, callback) => {
+        // Allow server-to-server / curl requests with no Origin header, or matching allowed origins
+        if (!origin || isOriginAllowed(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
     })
   );
   app.use(compression());
