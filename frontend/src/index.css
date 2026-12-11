@@ -1,10 +1,41 @@
 @import "tailwindcss";
 
+@theme {
+  --color-zulu-navy: #211C36;
+  --color-zulu-dark: #100F1C;
+  --color-zulu-darker: #0A0912;
+  --color-zulu-orange: #F15B45;
+  --color-zulu-red: #E84958;
+  --color-zulu-purple: #632A68;
+  --color-zulu-light: #F7F8FA;
+  --color-zulu-white: #FFFFFF;
+  --color-zulu-body: #515467;
+  --color-zulu-border: #E5E7EB;
+
+  --font-sans: 'Poppins', system-ui, -apple-system, sans-serif;
+  --font-display: 'Poppins', system-ui, -apple-system, sans-serif;
+
+  --shadow-enterprise: 0 4px 24px -4px rgba(16, 15, 28, 0.08);
+  --shadow-enterprise-lg: 0 16px 40px -8px rgba(16, 15, 28, 0.14);
+  --shadow-glow-zulu: 0 0 40px -10px rgba(241, 91, 69, 0.35);
+}
+
 @layer base {
+  html,
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: #F8FAFC;
     color: #1E293B;
+  }
+
+  .zulu-website h1,
+  .zulu-website h2,
+  .zulu-website h3,
+  .zulu-website h4,
+  .zulu-website h5,
+  .zulu-website h6 {
+    font-family: 'Poppins', system-ui, sans-serif;
+    letter-spacing: -0.02em;
   }
 
   input:-webkit-autofill,
@@ -14,6 +45,25 @@
     -webkit-text-fill-color: #1E293B;
     transition: background-color 5000s ease-in-out 0s;
   }
+}
+
+.bg-zulu-gradient {
+  background-image: linear-gradient(135deg, #F15B45 0%, #E84958 50%, #632A68 100%);
+}
+
+.bg-zulu-gradient-subtle {
+  background-image: linear-gradient(135deg, rgba(241, 91, 69, 0.12) 0%, rgba(232, 73, 88, 0.12) 50%, rgba(99, 42, 104, 0.12) 100%);
+}
+
+.text-gradient-zulu {
+  background: linear-gradient(135deg, #F15B45 0%, #E84958 52%, #632A68 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.border-gradient-zulu {
+  border-image: linear-gradient(135deg, #F15B45, #E84958, #632A68) 1;
 }
 
 /* Custom sleek scrollbar */

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { getErrorMessage } from '../../services/api';
 import { Button } from '../../components/ui/Button';
@@ -124,6 +124,15 @@ export const LoginPage: React.FC = () => {
         <p className="text-center text-[11px] text-[#94A3B8] mt-6">
           PulseHR &bull; Human Resource Management
         </p>
+        <div className="text-center mt-3">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#64748B] hover:text-[#155DFC] transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Website</span>
+          </Link>
+        </div>
       </div>
     </div>
   );
