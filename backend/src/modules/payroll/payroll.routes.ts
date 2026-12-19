@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import PDFDocument from 'pdfkit';
+import archiver from 'archiver';
 import { prisma } from '../../database/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { sendSuccess } from '../../utils/apiResponse';
@@ -10,6 +10,13 @@ import { PERMISSIONS } from '../../config/permissions';
 import { ApiError } from '../../utils/apiError';
 import { createAuditLog } from '../../services/audit.service';
 import { notifyUsers } from '../../services/notification.service';
+import {
+  generatePayslipExcelBuffer,
+  generatePayslipPdfBuffer,
+  getMonthName,
+  PayslipRenderPayload,
+  PayslipVariant,
+} from './payslipGenerator.service';
 
 const router = Router();
 router.use(authenticate);
@@ -362,17 +369,394 @@ router.get('/payslips/me', asyncHandler(async (req, res) => {
   return sendSuccess(res, payslips);
 }));
 
+router.post(
+  '/payslips/generate',
+  authorizePermissions(PERMISSIONS.PAYROLL_PREPARE, PERMISSIONS.PAYROLL_APPROVE),
+  validateBody(
+    z.object({
+      employeeId: z.string().uuid(),
+      month: z.number().int().min(1).max(12),
+      year: z.number().int().min(2020).max(2040),
+      arrears: z.number().min(0).default(0),
+      basicSalary: z.number().min(0).optional(),
+      hra: z.number().min(0).optional(),
+      medicalAllowance: z.number().min(0).optional(),
+      lta: z.number().min(0).optional(),
+      specialAllowance: z.number().min(0).optional(),
+      foodAllowance: z.number().min(0).optional(),
+      conveyanceAllowance: z.number().min(0).optional(),
+      shiftAllowance: z.number().min(0).optional(),
+      pfDeduction: z.number().min(0).optional(),
+      professionalTax: z.number().min(0).optional(),
+      tds: z.number().min(0).optional(),
+      advanceSalary: z.number().min(0).optional(),
+      otherDeductions: z.number().min(0).optional(),
+    })
+  ),
+  asyncHandler(async (req, res) => {
+    const {
+      employeeId,
+      month,
+      year,
+      arrears,
+      basicSalary,
+      hra,
+      medicalAllowance,
+      lta,
+      specialAllowance,
+      foodAllowance,
+      conveyanceAllowance,
+      shiftAllowance,
+      pfDeduction: pfOverride,
+      professionalTax,
+      tds,
+      advanceSalary,
+      otherDeductions,
+    } = req.body;
+
+    const structure = await prisma.salaryStructure.findUnique({
+      where: { employeeId },
+      include: {
+        employee: { include: { department: true, designation: true, branch: true } },
+      },
+    });
+    if (!structure) {
+      throw ApiError.badRequest('Salary structure not configured for this employee');
+    }
+
+    const periodStart = new Date(Date.UTC(year, month - 1, 1));
+    const periodEnd = new Date(Date.UTC(year, month, 0));
+
+    let workingDays = 0;
+    const cursor = new Date(periodStart);
+    while (cursor <= periodEnd) {
+      const day = cursor.getUTCDay();
+      if (day !== 0 && day !== 6) workingDays += 1;
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    const [attendances, unpaidLeaves, company] = await Promise.all([
+      prisma.attendance.findMany({
+        where: { employeeId, date: { gte: periodStart, lte: periodEnd } },
+      }),
+      prisma.leaveRequest.findMany({
+        where: {
+          employeeId,
+          status: 'APPROVED',
+          leaveType: { isPaid: false },
+          startDate: { lte: periodEnd },
+          endDate: { gte: periodStart },
+        },
+      }),
+      prisma.companySettings.findUnique({ where: { id: 'default' } }),
+    ]);
+
+    const overtimeMinutes = attendances.reduce((sum, a) => sum + a.overtimeMinutes, 0);
+    const overtimeHours = Math.round((overtimeMinutes / 60) * 10) / 10;
+    const empUnpaid = unpaidLeaves.reduce((sum, l) => sum + l.totalDays, 0);
+    const presentDays = Math.max(0, workingDays - empUnpaid);
+
+    const variant: PayslipVariant =
+      structure.pfApplicable || structure.pfEmployee > 0 ? 'WITH_PF' : 'WITHOUT_PF';
+
+    const effBasic = basicSalary ?? structure.basicSalary;
+    const effHra = hra ?? structure.hra;
+    const effMedical = medicalAllowance ?? structure.medicalAllowance;
+    const effLta = lta ?? structure.lta;
+    const effSpecial = specialAllowance ?? structure.specialAllowance;
+    const effFood = foodAllowance ?? structure.foodAllowance;
+    const effConveyance = conveyanceAllowance ?? structure.conveyanceAllowance;
+    const effectiveShiftAllowance = shiftAllowance ?? structure.shiftAllowance;
+    const effectivePt = professionalTax ?? structure.professionalTax;
+    const effectiveTds = tds ?? structure.tds;
+    const effectiveOtherDed = otherDeductions ?? structure.otherDeductions;
+
+    const totalEarnings =
+      effBasic +
+      effHra +
+      effMedical +
+      effLta +
+      effSpecial +
+      effFood +
+      effConveyance +
+      effectiveShiftAllowance +
+      arrears;
+
+    const pfDeduction = variant === 'WITH_PF' ? (pfOverride ?? structure.pfEmployee) : 0;
+    const effectiveAdvanceSalary =
+      variant === 'WITHOUT_PF' ? (advanceSalary ?? structure.advanceSalary) : 0;
+    const leaveDeduction =
+      workingDays > 0 ? Math.round((totalEarnings / workingDays) * empUnpaid) : 0;
+    const totalDeductions =
+      effectivePt +
+      effectiveTds +
+      pfDeduction +
+      effectiveAdvanceSalary +
+      effectiveOtherDed +
+      leaveDeduction;
+    const netSalary = Math.max(0, totalEarnings - totalDeductions);
+
+    // Ensure a PayrollRun exists for (month, year)
+    let run = await prisma.payrollRun.findUnique({ where: { month_year: { month, year } } });
+    if (!run) {
+      run = await prisma.payrollRun.create({
+        data: {
+          month,
+          year,
+          periodStart,
+          periodEnd,
+          status: 'PENDING_APPROVAL',
+          preparedById: req.user!.id,
+        },
+      });
+    }
+
+    const payslipNumber = `PS-${year}${String(month).padStart(2, '0')}-${structure.employee.employeeId}`;
+    const emp = structure.employee;
+
+    const payslip = await prisma.payslip.upsert({
+      where: { payrollRunId_employeeId: { payrollRunId: run.id, employeeId } },
+      update: {
+        variant,
+        workingDays,
+        presentDays,
+        unpaidLeaveDays: empUnpaid,
+        overtimeHours,
+        basicSalary: effBasic,
+        hra: effHra,
+        medicalAllowance: effMedical,
+        lta: effLta,
+        specialAllowance: effSpecial,
+        foodAllowance: effFood,
+        conveyanceAllowance: effConveyance,
+        shiftAllowance: effectiveShiftAllowance,
+        arrears,
+        allowances:
+          effConveyance +
+          effMedical +
+          effSpecial +
+          effLta +
+          effFood +
+          effectiveShiftAllowance,
+        grossEarnings: totalEarnings,
+        pfDeduction,
+        esiDeduction: structure.esi,
+        professionalTax: effectivePt,
+        tdsDeduction: effectiveTds,
+        advanceSalary: effectiveAdvanceSalary,
+        leaveDeduction,
+        otherDeductions: effectiveOtherDed,
+        totalDeductions,
+        netSalary,
+        snapshotCompany: company || undefined,
+        snapshotEmployee: {
+          empName: `${emp.firstName} ${emp.lastName}`.trim(),
+          empId: emp.employeeId,
+          designation: emp.designation?.name || 'N/A',
+          department: emp.department?.name || 'N/A',
+          location: emp.branch?.city || emp.branch?.name || 'N/A',
+          dateOfJoining: formatDateStr(emp.joiningDate),
+          dateOfBirth: formatDateStr(emp.dateOfBirth),
+          bankName: emp.bankName || 'N/A',
+          accountNo: emp.accountNumber || 'N/A',
+          panNo: emp.panNumber || 'N/A',
+          uanNo: (emp as any).uanNumber || 'N/A',
+          pfNo: (emp as any).pfNumber || 'N/A',
+        },
+      },
+      create: {
+        payrollRunId: run.id,
+        employeeId,
+        payslipNumber,
+        variant,
+        month,
+        year,
+        workingDays,
+        presentDays,
+        unpaidLeaveDays: empUnpaid,
+        overtimeHours,
+        basicSalary: effBasic,
+        hra: effHra,
+        medicalAllowance: effMedical,
+        lta: effLta,
+        specialAllowance: effSpecial,
+        foodAllowance: effFood,
+        conveyanceAllowance: effConveyance,
+        shiftAllowance: effectiveShiftAllowance,
+        arrears,
+        allowances:
+          effConveyance +
+          effMedical +
+          effSpecial +
+          effLta +
+          effFood +
+          effectiveShiftAllowance,
+        grossEarnings: totalEarnings,
+        pfDeduction,
+        esiDeduction: structure.esi,
+        professionalTax: effectivePt,
+        tdsDeduction: effectiveTds,
+        advanceSalary: effectiveAdvanceSalary,
+        leaveDeduction,
+        otherDeductions: effectiveOtherDed,
+        totalDeductions,
+        netSalary,
+        snapshotCompany: company || undefined,
+        snapshotEmployee: {
+          empName: `${emp.firstName} ${emp.lastName}`.trim(),
+          empId: emp.employeeId,
+          designation: emp.designation?.name || 'N/A',
+          department: emp.department?.name || 'N/A',
+          location: emp.branch?.city || emp.branch?.name || 'N/A',
+          dateOfJoining: formatDateStr(emp.joiningDate),
+          dateOfBirth: formatDateStr(emp.dateOfBirth),
+          bankName: emp.bankName || 'N/A',
+          accountNo: emp.accountNumber || 'N/A',
+          panNo: emp.panNumber || 'N/A',
+          uanNo: (emp as any).uanNumber || 'N/A',
+          pfNo: (emp as any).pfNumber || 'N/A',
+        },
+      },
+    });
+
+    return sendSuccess(res, payslip, 'Payslip generated successfully', 201);
+  })
+);
+
+function formatDateStr(d?: Date | string | null): string {
+  if (!d) return 'N/A';
+  const date = typeof d === 'string' ? new Date(d) : d;
+  if (Number.isNaN(date.getTime())) return 'N/A';
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function buildPayslipPayload(payslip: any, company: any): PayslipRenderPayload {
+  const snapCompany = (payslip.snapshotCompany as any) || {};
+  const snapEmp = (payslip.snapshotEmployee as any) || {};
+  const emp = payslip.employee || {};
+
+  const variant: PayslipVariant =
+    payslip.variant === 'WITH_PF' || payslip.pfDeduction > 0 ? 'WITH_PF' : 'WITHOUT_PF';
+
+  const basicSalary = Number(payslip.basicSalary || 0);
+  const hra = Number(payslip.hra || 0);
+  const medicalAllowance = Number(payslip.medicalAllowance || 0);
+  const lta = Number(payslip.lta || 0);
+  const specialAllowance = Number(payslip.specialAllowance || 0);
+  const foodAllowance = Number(payslip.foodAllowance || 0);
+  const conveyanceAllowance = Number(payslip.conveyanceAllowance || 0);
+  const shiftAllowance = Number(payslip.shiftAllowance || 0);
+  const arrears = Number(payslip.arrears || 0);
+  const totalEarnings = Number(
+    payslip.grossEarnings ??
+      basicSalary +
+        hra +
+        medicalAllowance +
+        lta +
+        specialAllowance +
+        foodAllowance +
+        conveyanceAllowance +
+        shiftAllowance +
+        arrears
+  );
+
+  const professionalTax = Number(payslip.professionalTax || 0);
+  const tds = Number(payslip.tdsDeduction || 0);
+  const pf = Number(payslip.pfDeduction || 0);
+  const advanceSalary = Number(payslip.advanceSalary || 0);
+  const otherDeductions = Number(payslip.otherDeductions || 0) + Number(payslip.leaveDeduction || 0);
+  const totalDeductions = Number(
+    payslip.totalDeductions ??
+      professionalTax + tds + (variant === 'WITH_PF' ? pf : advanceSalary) + otherDeductions
+  );
+
+  return {
+    payslipNumber: payslip.payslipNumber,
+    variant,
+    monthName: getMonthName(payslip.month),
+    year: payslip.year,
+    company: {
+      companyName: snapCompany.companyName || company?.companyName || 'Company Name',
+      address: snapCompany.address || company?.address || '',
+      phone: snapCompany.phone || company?.phone || '',
+      website: snapCompany.website || company?.website || '',
+      logoUrl: snapCompany.logoUrl ?? company?.logoUrl ?? null,
+      primaryColor: snapCompany.primaryColor || company?.primaryColor || '#211C36',
+      secondaryColor: snapCompany.secondaryColor || company?.secondaryColor || '#632A68',
+      accentColor: snapCompany.accentColor || company?.accentColor || '#F15B45',
+      textColor: snapCompany.textColor || company?.textColor || '#1E293B',
+      borderColor: snapCompany.borderColor || company?.borderColor || '#CBD5E1',
+    },
+    employee: {
+      empName:
+        snapEmp.empName || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || 'Employee',
+      empId: snapEmp.empId || emp.employeeId || 'N/A',
+      designation: snapEmp.designation || emp.designation?.name || 'N/A',
+      department: snapEmp.department || emp.department?.name || 'N/A',
+      location: snapEmp.location || emp.workLocation || emp.branch?.name || 'N/A',
+      dateOfJoining: snapEmp.dateOfJoining || formatDateStr(emp.joiningDate),
+      dateOfBirth: snapEmp.dateOfBirth || formatDateStr(emp.dateOfBirth),
+      bankName: snapEmp.bankName || emp.bankName || 'N/A',
+      accountNo: snapEmp.accountNo || emp.bankAccountNumber || 'N/A',
+      loaDays: Number(payslip.unpaidLeaveDays || 0),
+      presentDays: Number(payslip.presentDays || 0),
+      panNo: snapEmp.panNo || emp.panNumber || 'N/A',
+      uanNo: snapEmp.uanNo || emp.uanNumber || 'N/A',
+      pfNo: snapEmp.pfNo || emp.pfNumber || 'N/A',
+    },
+    earnings: {
+      basicSalary,
+      hra,
+      medicalAllowance,
+      lta,
+      specialAllowance,
+      foodAllowance,
+      conveyanceAllowance,
+      shiftAllowance,
+      arrears,
+      totalEarnings,
+    },
+    deductions: {
+      professionalTax,
+      tds,
+      pf,
+      advanceSalary,
+      otherDeductions,
+      totalDeductions,
+    },
+    netSalary: Number(payslip.netSalary ?? Math.max(0, totalEarnings - totalDeductions)),
+  };
+}
+
+router.get('/payslips/:id/preview', asyncHandler(async (req, res) => {
+  const payslip = await prisma.payslip.findUnique({
+    where: { id: String(req.params.id) },
+    include: {
+      employee: { include: { department: true, designation: true, branch: true } },
+    },
+  });
+  if (!payslip) throw ApiError.notFound('Payslip not found');
+
+  const isSelf = req.user!.employeeId === payslip.employeeId;
+  const canReadPayroll =
+    req.user!.role === 'SUPER_ADMIN' || req.user!.permissions.includes(PERMISSIONS.PAYROLL_READ);
+  if (!isSelf && !canReadPayroll) {
+    throw ApiError.forbidden('You can only view your own payslips');
+  }
+
+  const company = await prisma.companySettings.findUnique({ where: { id: 'default' } });
+  const payload = buildPayslipPayload(payslip, company);
+  return sendSuccess(res, payload);
+}));
+
 router.get('/payslips/:id/pdf', asyncHandler(async (req, res) => {
   const payslip = await prisma.payslip.findUnique({
     where: { id: String(req.params.id) },
     include: {
-      employee: {
-        include: {
-          department: true,
-          designation: true,
-          branch: true,
-        },
-      },
+      employee: { include: { department: true, designation: true, branch: true } },
     },
   });
   if (!payslip) throw ApiError.notFound('Payslip not found');
@@ -385,109 +769,82 @@ router.get('/payslips/:id/pdf', asyncHandler(async (req, res) => {
   }
 
   const company = await prisma.companySettings.findUnique({ where: { id: 'default' } });
-  const currency = company?.currency || 'INR';
+  const payload = buildPayslipPayload(payslip, company);
+  const buffer = await generatePayslipPdfBuffer(payload);
 
-  const doc = new PDFDocument({ margin: 48, size: 'A4' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${payslip.payslipNumber}.pdf"`);
-  doc.pipe(res);
-
-  // Header
-  doc.rect(0, 0, doc.page.width, 96).fill('#0B223D');
-  doc
-    .fillColor('#FFFFFF')
-    .fontSize(20)
-    .font('Helvetica-Bold')
-    .text(company?.companyName || 'PulseHR Technologies Inc.', 48, 28);
-  doc
-    .fontSize(10)
-    .font('Helvetica')
-    .text(company?.address || 'Enterprise Corporate Headquarters', 48, 54);
-  doc
-    .fontSize(12)
-    .font('Helvetica-Bold')
-    .text(`PAYSLIP — ${String(payslip.month).padStart(2, '0')}/${payslip.year}`, 48, 32, {
-      align: 'right',
-    });
-  doc.fontSize(9).font('Helvetica').text(`Ref: ${payslip.payslipNumber}`, 48, 52, { align: 'right' });
-
-  doc.fillColor('#1E293B').moveDown(3);
-  const startY = 120;
-  doc.fontSize(11).font('Helvetica-Bold').text('Employee Details', 48, startY);
-  doc.moveTo(48, startY + 16).lineTo(547, startY + 16).stroke('#E2E8F0');
-
-  doc.fontSize(9.5).font('Helvetica');
-  doc.text(`Name: ${payslip.employee.firstName} ${payslip.employee.lastName}`, 48, startY + 26);
-  doc.text(`Employee ID: ${payslip.employee.employeeId}`, 320, startY + 26);
-  doc.text(`Department: ${payslip.employee.department?.name || '-'}`, 48, startY + 44);
-  doc.text(`Designation: ${payslip.employee.designation?.name || '-'}`, 320, startY + 44);
-  doc.text(`Working Days: ${payslip.workingDays} (Present: ${payslip.presentDays})`, 48, startY + 62);
-  doc.text(
-    `Payment Date: ${payslip.paymentDate ? payslip.paymentDate.toISOString().split('T')[0] : 'Pending'}`,
-    320,
-    startY + 62
-  );
-
-  // Earnings & Deductions Columns
-  const tableY = startY + 100;
-  doc.rect(48, tableY, 240, 24).fill('#EFF6FF');
-  doc.rect(307, tableY, 240, 24).fill('#EFF6FF');
-  doc.fillColor('#0B223D').fontSize(10).font('Helvetica-Bold');
-  doc.text('EARNINGS', 58, tableY + 7);
-  doc.text('DEDUCTIONS', 317, tableY + 7);
-
-  const earnings = [
-    ['Basic Salary', payslip.basicSalary],
-    ['House Rent Allowance (HRA)', payslip.hra],
-    ['Allowances', payslip.allowances],
-    ['Overtime Pay', payslip.overtimePay],
-    ['Bonus & Incentives', payslip.bonus],
-  ];
-  const deductions = [
-    ['Provident Fund (PF)', payslip.pfDeduction],
-    ['ESI', payslip.esiDeduction],
-    ['Professional Tax', payslip.professionalTax],
-    ['Unpaid Leave Deduction', payslip.leaveDeduction],
-    ['Other Deductions', payslip.otherDeductions],
-  ];
-
-  doc.fillColor('#1E293B').fontSize(9.5).font('Helvetica');
-  earnings.forEach(([label, val], idx) => {
-    const y = tableY + 34 + idx * 22;
-    doc.text(String(label), 58, y);
-    doc.text(`${currency} ${Number(val).toLocaleString()}`, 190, y, { width: 90, align: 'right' });
-  });
-  deductions.forEach(([label, val], idx) => {
-    const y = tableY + 34 + idx * 22;
-    doc.text(String(label), 317, y);
-    doc.text(`${currency} ${Number(val).toLocaleString()}`, 449, y, { width: 90, align: 'right' });
-  });
-
-  const totalsY = tableY + 156;
-  doc.moveTo(48, totalsY).lineTo(547, totalsY).stroke('#CBD5E1');
-  doc.font('Helvetica-Bold').fontSize(10);
-  doc.text('Gross Earnings', 58, totalsY + 10);
-  doc.text(`${currency} ${payslip.grossEarnings.toLocaleString()}`, 190, totalsY + 10, { width: 90, align: 'right' });
-  doc.text('Total Deductions', 317, totalsY + 10);
-  doc.text(`${currency} ${payslip.totalDeductions.toLocaleString()}`, 449, totalsY + 10, { width: 90, align: 'right' });
-
-  doc.rect(48, totalsY + 42, 499, 44).fill('#0B223D');
-  doc.fillColor('#FFFFFF').fontSize(12).font('Helvetica-Bold');
-  doc.text('NET PAYABLE SALARY', 64, totalsY + 57);
-  doc.text(`${currency} ${payslip.netSalary.toLocaleString()}`, 340, totalsY + 57, {
-    width: 190,
-    align: 'right',
-  });
-
-  doc
-    .fillColor('#64748B')
-    .fontSize(8.5)
-    .font('Helvetica')
-    .text('This is a system-generated payslip and does not require a physical signature.', 48, 760, {
-      align: 'center',
-    });
-
-  doc.end();
+  res.send(buffer);
 }));
+
+router.get('/payslips/:id/excel', asyncHandler(async (req, res) => {
+  const payslip = await prisma.payslip.findUnique({
+    where: { id: String(req.params.id) },
+    include: {
+      employee: { include: { department: true, designation: true, branch: true } },
+    },
+  });
+  if (!payslip) throw ApiError.notFound('Payslip not found');
+
+  const isSelf = req.user!.employeeId === payslip.employeeId;
+  const canReadPayroll =
+    req.user!.role === 'SUPER_ADMIN' || req.user!.permissions.includes(PERMISSIONS.PAYROLL_READ);
+  if (!isSelf && !canReadPayroll) {
+    throw ApiError.forbidden('You can only download your own payslips');
+  }
+
+  const company = await prisma.companySettings.findUnique({ where: { id: 'default' } });
+  const payload = buildPayslipPayload(payslip, company);
+  const buffer = await generatePayslipExcelBuffer(payload);
+
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  res.setHeader('Content-Disposition', `attachment; filename="${payslip.payslipNumber}.xlsx"`);
+  res.send(buffer);
+}));
+
+router.get(
+  '/runs/:id/zip',
+  authorizePermissions(PERMISSIONS.PAYROLL_READ, PERMISSIONS.PAYROLL_PREPARE),
+  asyncHandler(async (req, res) => {
+    const format = req.query.format === 'excel' ? 'excel' : 'pdf';
+    const run = await prisma.payrollRun.findUnique({
+      where: { id: String(req.params.id) },
+      include: {
+        payslips: {
+          include: {
+            employee: { include: { department: true, designation: true, branch: true } },
+          },
+        },
+      },
+    });
+    if (!run) throw ApiError.notFound('Payroll run not found');
+
+    const company = await prisma.companySettings.findUnique({ where: { id: 'default' } });
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="payslips-${run.year}-${String(run.month).padStart(2, '0')}.zip"`
+    );
+
+    const archive = (archiver as any)('zip', { zlib: { level: 9 } });
+    archive.pipe(res);
+
+    for (const payslip of run.payslips) {
+      const payload = buildPayslipPayload(payslip, company);
+      const buf =
+        format === 'excel'
+          ? await generatePayslipExcelBuffer(payload)
+          : await generatePayslipPdfBuffer(payload);
+      const ext = format === 'excel' ? 'xlsx' : 'pdf';
+      archive.append(buf, { name: `${payslip.payslipNumber}.${ext}` });
+    }
+
+    await archive.finalize();
+  })
+);
 
 export default router;

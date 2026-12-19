@@ -121,6 +121,11 @@ model CompanySettings {
   phone                 String?
   email                 String?
   website               String?
+  primaryColor          String   @default("#211C36")
+  secondaryColor        String   @default("#632A68")
+  accentColor           String   @default("#F15B45")
+  textColor             String   @default("#1E293B")
+  borderColor           String   @default("#CBD5E1")
   timezone              String   @default("Asia/Kolkata")
   currency              String   @default("INR")
   employeeIdPrefix      String   @default("EMP")
@@ -531,12 +536,18 @@ model SalaryStructure {
   hra                 Float    @default(0)
   conveyanceAllowance Float    @default(0)
   medicalAllowance    Float    @default(0)
+  lta                 Float    @default(0)
   specialAllowance    Float    @default(0)
+  foodAllowance       Float    @default(0)
+  shiftAllowance      Float    @default(0)
   bonus               Float    @default(0)
   incentives          Float    @default(0)
+  pfApplicable        Boolean  @default(false)
   pfEmployee          Float    @default(0)
   esi                 Float    @default(0)
   professionalTax     Float    @default(0)
+  tds                 Float    @default(0)
+  advanceSalary       Float    @default(0)
   otherDeductions     Float    @default(0)
   grossSalary         Float    @default(0)
   netSalary           Float    @default(0)
@@ -577,6 +588,7 @@ model Payslip {
   employeeId      String
   employee        Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   payslipNumber   String        @unique
+  variant         String        @default("WITHOUT_PF")
   month           Int
   year            Int
   workingDays     Float         @default(22)
@@ -586,6 +598,13 @@ model Payslip {
   overtimeHours   Float         @default(0)
   basicSalary     Float
   hra             Float
+  medicalAllowance Float        @default(0)
+  lta             Float         @default(0)
+  specialAllowance Float        @default(0)
+  foodAllowance   Float         @default(0)
+  conveyanceAllowance Float     @default(0)
+  shiftAllowance  Float         @default(0)
+  arrears         Float         @default(0)
   allowances      Float
   overtimePay     Float         @default(0)
   bonus           Float         @default(0)
@@ -593,10 +612,14 @@ model Payslip {
   pfDeduction     Float         @default(0)
   esiDeduction    Float         @default(0)
   professionalTax Float         @default(0)
+  tdsDeduction    Float         @default(0)
+  advanceSalary   Float         @default(0)
   leaveDeduction  Float         @default(0)
   otherDeductions Float         @default(0)
   totalDeductions Float
   netSalary       Float
+  snapshotCompany Json?
+  snapshotEmployee Json?
   paymentStatus   PaymentStatus @default(PENDING)
   paymentDate     DateTime?
   createdAt       DateTime      @default(now())
