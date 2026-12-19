@@ -45,7 +45,7 @@ export const LoginPage: React.FC = () => {
           <div className="w-11 h-11 rounded-xl bg-[#0B223D] flex items-center justify-center shadow-sm mb-3">
             <span className="text-white font-bold text-lg tracking-tight">P</span>
           </div>
-          <h1 className="text-xl font-bold text-[#0B223D] tracking-tight">Sign in to PulseHR</h1>
+          <h1 className="text-xl font-bold text-[#0B223D] tracking-tight">Sign in to Zulu HRM</h1>
           <p className="text-xs text-[#64748B] mt-1">Work email or Employee ID</p>
         </div>
 
@@ -122,7 +122,7 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <p className="text-center text-[11px] text-[#94A3B8] mt-6">
-          PulseHR &bull; Human Resource Management
+          Zulu HRM &bull; Human Resource Management
         </p>
         <div className="text-center mt-3">
           <Link

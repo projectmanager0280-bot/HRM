@@ -227,7 +227,7 @@ export const MainLayout: React.FC = () => {
             </div>
             {!collapsed && (
               <div className="leading-tight">
-                <span className="font-bold text-white text-base tracking-tight block">PulseHR</span>
+                <span className="font-bold text-white text-base tracking-tight block">Zulu HRM</span>
                 <span className="text-[10px] text-blue-200/80 uppercase tracking-widest">Enterprise Suite</span>
               </div>
             )}
@@ -285,7 +285,7 @@ export const MainLayout: React.FC = () => {
             {/* Breadcrumbs */}
             <nav className="hidden sm:flex items-center gap-1.5 text-sm text-[#64748B]">
               <Link to="/dashboard" className="hover:text-[#155DFC] font-medium">
-                PulseHR
+                Zulu HRM
               </Link>
               {pathSegments.map((seg, idx) => (
                 <React.Fragment key={idx}>
@@ -524,10 +524,10 @@ export const MainLayout: React.FC = () => {
       </div>
 
       {/* Help Modal */}
-      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="PulseHR Quick Guide">
+      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="Zulu HRM Quick Guide">
         <div className="space-y-3 text-sm text-[#64748B]">
           <p>
-            Welcome to <strong className="text-[#1E293B]">PulseHR</strong>. Your navigation menu and actions are
+            Welcome to <strong className="text-[#1E293B]">Zulu HRM</strong>. Your navigation menu and actions are
             automatically tailored to your role (<strong className="text-[#155DFC]">{user?.roleDisplayName}</strong>).
           </p>
           <ul className="list-disc pl-5 space-y-1.5 text-xs">

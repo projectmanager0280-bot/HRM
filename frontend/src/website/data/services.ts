@@ -385,4 +385,40 @@ export const SERVICES: ServiceItem[] = [
     ],
     relatedSlugs: ['cloud-solutions', 'quality-engineering', 'software-development'],
   },
+  {
+    id: 'medical-coding-billing',
+    slug: 'medical-coding-billing',
+    title: 'Medical Coding & Billing',
+    shortDescription:
+      'Accurate ICD-10, CPT, and HCPCS coding, claims management, and revenue cycle optimization for healthcare providers.',
+    iconName: 'ShieldCheck',
+    heroSubtitle:
+      'Streamlining healthcare revenue cycles with compliant coding and end-to-end billing precision.',
+    introduction:
+      'Healthcare organizations depend on accurate medical coding and timely billing to maintain financial health and regulatory compliance. We provide specialized medical coding, claims submission, and denial management services that reduce rejections and accelerate reimbursements.',
+    challenges: [
+      'High claim denial rates caused by coding inaccuracies or incomplete documentation.',
+      'Keeping pace with frequent updates to ICD-10, CPT, HCPCS, and payer-specific rules.',
+      'Delayed reimbursements and administrative bottlenecks across the revenue cycle.',
+    ],
+    approach: [
+      'Certified coding specialists reviewing clinical documentation for accuracy and completeness.',
+      'Structured pre-submission claim scrubbing to catch errors before payer submission.',
+      'Proactive denial analysis and appeals workflows to recover lost revenue.',
+    ],
+    capabilities: [
+      'ICD-10-CM, CPT & HCPCS Medical Coding',
+      'End-to-End Claims Submission & Scrubbing',
+      'Denial Management & Appeals Processing',
+      'Accounts Receivable (A/R) Follow-Up',
+      'HIPAA-Compliant Revenue Cycle Audits',
+    ],
+    techStack: ['ICD-10-CM', 'CPT / HCPCS', 'HL7 / FHIR', 'EDI 837 / 835', 'EHR / RCM Platforms'],
+    benefits: [
+      'Higher first-pass claim acceptance rates',
+      'Faster reimbursement cycles and improved cash flow',
+      'Full compliance with HIPAA and payer regulations',
+    ],
+    relatedSlugs: ['data-analytics', 'enterprise-applications', 'cybersecurity'],
+  },
 ];
