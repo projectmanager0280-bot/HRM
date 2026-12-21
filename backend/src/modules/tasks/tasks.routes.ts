@@ -70,15 +70,57 @@ router.get('/', asyncHandler(async (req, res) => {
   return sendSuccess(res, tasks);
 }));
 
+const getAllowedTaskTeamIds = async (user: NonNullable<Express.Request['user']>): Promise<string[]> => {
+  if (!user.employeeId) return [];
+  const team = await prisma.employee.findMany({
+    where:
+      user.role === 'DEPARTMENT_MANAGER' && user.departmentId
+        ? { departmentId: user.departmentId, deletedAt: null }
+        : { reportingManagerId: user.employeeId, deletedAt: null },
+    select: { id: true },
+  });
+  return [user.employeeId, ...team.map((t) => t.id)];
+};
+
+const canManageTask = async (
+  user: NonNullable<Express.Request['user']>,
+  task: { assignedToId: string | null; assignedById: string | null }
+): Promise<boolean> => {
+  if (user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.TASKS_ALL)) return true;
+  if (user.employeeId && (task.assignedToId === user.employeeId || task.assignedById === user.employeeId)) {
+    return true;
+  }
+  if (user.permissions.includes(PERMISSIONS.TASKS_TEAM) && task.assignedToId) {
+    const teamIds = await getAllowedTaskTeamIds(user);
+    return teamIds.includes(task.assignedToId);
+  }
+  return false;
+};
+
 router.post('/', validateBody(taskSchema), asyncHandler(async (req, res) => {
-  const assigneeId = req.body.assignedToId || req.user!.employeeId;
+  const user = req.user!;
+  const assigneeId = req.body.assignedToId || user.employeeId;
+
+  if (assigneeId && assigneeId !== user.employeeId) {
+    const canAll = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.TASKS_ALL);
+    if (!canAll) {
+      if (!user.permissions.includes(PERMISSIONS.TASKS_TEAM)) {
+        throw ApiError.forbidden('You can only create tasks assigned to yourself');
+      }
+      const teamIds = await getAllowedTaskTeamIds(user);
+      if (!teamIds.includes(assigneeId)) {
+        throw ApiError.forbidden('You can only assign tasks to members of your team');
+      }
+    }
+  }
+
   const task = await prisma.task.create({
     data: {
       title: req.body.title,
       description: req.body.description,
       assignedToId: assigneeId,
-      assignedById: req.user!.employeeId,
-      departmentId: req.body.departmentId || req.user!.departmentId,
+      assignedById: user.employeeId,
+      departmentId: req.body.departmentId || user.departmentId,
       priority: req.body.priority,
       status: req.body.status,
       dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
@@ -88,7 +130,7 @@ router.post('/', validateBody(taskSchema), asyncHandler(async (req, res) => {
     },
   });
 
-  if (task.assignedTo?.userId && task.assignedTo.userId !== req.user!.id) {
+  if (task.assignedTo?.userId && task.assignedTo.userId !== user.id) {
     await notifyUser({
       userId: task.assignedTo.userId,
       type: 'TASK_ASSIGNED',
@@ -102,25 +144,59 @@ router.post('/', validateBody(taskSchema), asyncHandler(async (req, res) => {
 }));
 
 router.put('/:id', validateBody(taskSchema.partial()), asyncHandler(async (req, res) => {
+  const user = req.user!;
   const existing = await prisma.task.findUnique({ where: { id: String(req.params.id) } });
   if (!existing) throw ApiError.notFound('Task not found');
 
+  const allowed = await canManageTask(user, existing);
+  if (!allowed) {
+    throw ApiError.forbidden('You do not have permission to update this task');
+  }
+
+  const canReassign =
+    user.role === 'SUPER_ADMIN' ||
+    user.permissions.includes(PERMISSIONS.TASKS_ALL) ||
+    user.permissions.includes(PERMISSIONS.TASKS_TEAM);
+
+  const data: Record<string, unknown> = { ...req.body };
+  if (!canReassign) {
+    delete data.assignedToId;
+    delete data.departmentId;
+  } else if (
+    data.assignedToId &&
+    data.assignedToId !== existing.assignedToId &&
+    user.role !== 'SUPER_ADMIN' &&
+    !user.permissions.includes(PERMISSIONS.TASKS_ALL)
+  ) {
+    const teamIds = await getAllowedTaskTeamIds(user);
+    if (!teamIds.includes(String(data.assignedToId))) {
+      throw ApiError.forbidden('You can only reassign tasks within your team');
+    }
+  }
+  if (req.body.dueDate) data.dueDate = new Date(req.body.dueDate);
+
   const updated = await prisma.task.update({
     where: { id: existing.id },
-    data: {
-      ...req.body,
-      ...(req.body.dueDate ? { dueDate: new Date(req.body.dueDate) } : {}),
-    },
+    data,
   });
   return sendSuccess(res, updated, 'Task updated');
 }));
 
 router.post('/:id/comments', validateBody(commentSchema), asyncHandler(async (req, res) => {
-  if (!req.user!.employeeId) throw ApiError.badRequest('Employee profile required to comment');
+  const user = req.user!;
+  if (!user.employeeId) throw ApiError.badRequest('Employee profile required to comment');
+  const existing = await prisma.task.findUnique({ where: { id: String(req.params.id) } });
+  if (!existing) throw ApiError.notFound('Task not found');
+
+  const allowed = await canManageTask(user, existing);
+  if (!allowed) {
+    throw ApiError.forbidden('You do not have permission to comment on this task');
+  }
+
   const comment = await prisma.taskComment.create({
     data: {
-      taskId: String(req.params.id),
-      authorId: req.user!.employeeId,
+      taskId: existing.id,
+      authorId: user.employeeId,
       content: req.body.content,
     },
     include: { author: { select: { id: true, firstName: true, lastName: true } } },
@@ -129,7 +205,22 @@ router.post('/:id/comments', validateBody(commentSchema), asyncHandler(async (re
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  await prisma.task.delete({ where: { id: String(req.params.id) } });
+  const user = req.user!;
+  const existing = await prisma.task.findUnique({ where: { id: String(req.params.id) } });
+  if (!existing) throw ApiError.notFound('Task not found');
+
+  const canAll = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.TASKS_ALL);
+  const isCreator = Boolean(user.employeeId && existing.assignedById === user.employeeId);
+  let isTeamManager = false;
+  if (!canAll && !isCreator && user.permissions.includes(PERMISSIONS.TASKS_TEAM) && existing.assignedToId) {
+    const teamIds = await getAllowedTaskTeamIds(user);
+    isTeamManager = teamIds.includes(existing.assignedToId);
+  }
+  if (!canAll && !isCreator && !isTeamManager) {
+    throw ApiError.forbidden('Only the task creator or an authorized manager can delete this task');
+  }
+
+  await prisma.task.delete({ where: { id: existing.id } });
   return sendSuccess(res, null, 'Task deleted');
 }));
 

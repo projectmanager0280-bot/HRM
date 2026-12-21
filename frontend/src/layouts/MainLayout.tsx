@@ -223,7 +223,7 @@ export const MainLayout: React.FC = () => {
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
           <Link to="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
             <div className="w-9 h-9 rounded-xl bg-[#155DFC] flex items-center justify-center text-white font-bold text-lg shrink-0 shadow-sm">
-              P
+              Z
             </div>
             {!collapsed && (
               <div className="leading-tight">
@@ -287,14 +287,18 @@ export const MainLayout: React.FC = () => {
               <Link to="/dashboard" className="hover:text-[#155DFC] font-medium">
                 Zulu HRM
               </Link>
-              {pathSegments.map((seg, idx) => (
-                <React.Fragment key={idx}>
-                  <span>/</span>
-                  <span className="capitalize font-medium text-[#1E293B] truncate max-w-[160px]">
-                    {seg.replace(/-/g, ' ')}
-                  </span>
-                </React.Fragment>
-              ))}
+              {pathSegments.map((seg, idx) => {
+                const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg);
+                const label = isUuid ? 'Profile' : seg.replace(/-/g, ' ');
+                return (
+                  <React.Fragment key={idx}>
+                    <span>/</span>
+                    <span className="capitalize font-medium text-[#1E293B] truncate max-w-[160px]">
+                      {label}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
             </nav>
           </div>
 

@@ -56,16 +56,48 @@ router.delete(
 );
 
 router.get('/events', asyncHandler(async (req, res) => {
+  const user = req.user!;
   const month = Number(req.query.month) || new Date().getMonth() + 1;
   const year = Number(req.query.year) || new Date().getFullYear();
+
+  const canSeeAllLeaves = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.LEAVE_READ_ALL);
+  const canSeeTeamLeaves = user.permissions.includes(PERMISSIONS.LEAVE_READ_TEAM);
+  const canSeeAllInterviews =
+    user.role === 'SUPER_ADMIN' ||
+    user.permissions.includes(PERMISSIONS.RECRUITMENT_MANAGE) ||
+    user.permissions.includes(PERMISSIONS.RECRUITMENT_READ);
+  const canSeeAllTrainings =
+    user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.TRAINING_MANAGE);
 
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 0, 23, 59, 59));
 
+  const leaveWhere: Record<string, unknown> = {
+    status: 'APPROVED',
+    startDate: { lte: end },
+    endDate: { gte: start },
+  };
+  if (!canSeeAllLeaves) {
+    if (canSeeTeamLeaves && user.employeeId) {
+      const team = await prisma.employee.findMany({
+        where:
+          user.role === 'DEPARTMENT_MANAGER' && user.departmentId
+            ? { departmentId: user.departmentId, deletedAt: null }
+            : { reportingManagerId: user.employeeId, deletedAt: null },
+        select: { id: true },
+      });
+      leaveWhere.employeeId = { in: [user.employeeId, ...team.map((t) => t.id)] };
+    } else if (user.employeeId) {
+      leaveWhere.employeeId = user.employeeId;
+    } else {
+      leaveWhere.employeeId = '__none__';
+    }
+  }
+
   const [holidays, leaves, employees, interviews, announcements, trainings] = await Promise.all([
     prisma.holiday.findMany({ where: { date: { gte: start, lte: end } } }),
     prisma.leaveRequest.findMany({
-      where: { status: 'APPROVED', startDate: { lte: end }, endDate: { gte: start } },
+      where: leaveWhere,
       include: {
         employee: { select: { firstName: true, lastName: true, employeeId: true } },
         leaveType: { select: { name: true, color: true } },
@@ -75,17 +107,29 @@ router.get('/events', asyncHandler(async (req, res) => {
       where: { deletedAt: null, status: { not: 'TERMINATED' } },
       select: { id: true, firstName: true, lastName: true, dateOfBirth: true, joiningDate: true },
     }),
-    prisma.interview.findMany({
-      where: { scheduledAt: { gte: start, lte: end }, status: 'SCHEDULED' },
-      include: { candidate: { select: { firstName: true, lastName: true } }, jobOpening: { select: { title: true } } },
-    }),
+    canSeeAllInterviews || user.employeeId
+      ? prisma.interview.findMany({
+          where: {
+            scheduledAt: { gte: start, lte: end },
+            status: 'SCHEDULED',
+            ...(!canSeeAllInterviews ? { interviewerId: user.employeeId! } : {}),
+          },
+          include: { candidate: { select: { firstName: true, lastName: true } }, jobOpening: { select: { title: true } } },
+        })
+      : Promise.resolve([]),
     prisma.announcement.findMany({
       where: { category: 'EVENT', publishedAt: { gte: start, lte: end } },
     }),
-    prisma.trainingEnrollment.findMany({
-      where: { dueDate: { gte: start, lte: end }, status: { not: 'COMPLETED' } },
-      include: { course: { select: { title: true } }, employee: { select: { firstName: true, lastName: true } } },
-    }),
+    canSeeAllTrainings || user.employeeId
+      ? prisma.trainingEnrollment.findMany({
+          where: {
+            dueDate: { gte: start, lte: end },
+            status: { not: 'COMPLETED' },
+            ...(!canSeeAllTrainings ? { employeeId: user.employeeId! } : {}),
+          },
+          include: { course: { select: { title: true } }, employee: { select: { firstName: true, lastName: true } } },
+        })
+      : Promise.resolve([]),
   ]);
 
   const events: Array<{

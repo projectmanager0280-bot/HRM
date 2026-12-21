@@ -61,18 +61,36 @@ const STATUS_TO_VARIANT: Record<string, BadgeVariant> = {
   RETIRED: 'neutral',
 };
 
+const ACRONYM_MAP: Record<string, string> = {
+  WFH: 'WFH',
+  HR: 'HR',
+  IT: 'IT',
+  ID: 'ID',
+  PF: 'PF',
+  RBAC: 'RBAC',
+  ATS: 'ATS',
+};
+
 export const StatusBadge: React.FC<{
   status: string;
   variant?: BadgeVariant;
   className?: string;
 }> = ({ status, variant, className = '' }) => {
   const resolved = variant || STATUS_TO_VARIANT[status.toUpperCase()] || 'neutral';
-  const label = status.replace(/_/g, ' ');
+  const label = status
+    .replace(/_/g, ' ')
+    .split(' ')
+    .map((word) => {
+      const upper = word.toUpperCase();
+      if (ACRONYM_MAP[upper]) return ACRONYM_MAP[upper];
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border capitalize ${VARIANT_CLASSES[resolved]} ${className}`}
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${VARIANT_CLASSES[resolved]} ${className}`}
     >
-      {label.toLowerCase()}
+      {label}
     </span>
   );
 };

@@ -150,6 +150,10 @@ router.patch(
     });
     if (!existing) throw ApiError.notFound('User not found');
 
+    if (existing.role.name === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
+      throw ApiError.forbidden('Only Super Admin can change Super Admin account status');
+    }
+
     if (existing.id === req.user!.id && req.body.status !== 'ACTIVE') {
       throw ApiError.badRequest('You cannot deactivate your own account');
     }
@@ -198,6 +202,10 @@ router.patch(
     const newRole = await prisma.role.findUnique({ where: { id: req.body.roleId } });
     if (!newRole) throw ApiError.badRequest('Invalid role ID');
 
+    if (existing.role.name === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
+      throw ApiError.forbidden('Only Super Admin can change Super Admin role');
+    }
+
     if (newRole.name === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
       throw ApiError.forbidden('Only Super Admin can assign Super Admin role');
     }
@@ -230,8 +238,15 @@ router.post(
   authorizePermissions(PERMISSIONS.USERS_MANAGE),
   validateBody(resetUserPasswordSchema),
   asyncHandler(async (req, res) => {
-    const user = await prisma.user.findUnique({ where: { id: String(req.params.id) } });
+    const user = await prisma.user.findUnique({
+      where: { id: String(req.params.id) },
+      include: { role: true },
+    });
     if (!user) throw ApiError.notFound('User not found');
+
+    if (user.role.name === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
+      throw ApiError.forbidden('Only Super Admin can reset Super Admin credentials');
+    }
 
     const passwordHash = await bcrypt.hash(req.body.temporaryPassword, 12);
     await prisma.$transaction([

@@ -76,28 +76,64 @@ router.get('/goals', asyncHandler(async (req, res) => {
   return sendSuccess(res, goals);
 }));
 
+const canAccessEmployeePerf = async (
+  user: NonNullable<Express.Request['user']>,
+  targetEmployeeId: string
+): Promise<{ isSelf: boolean; isHr: boolean; isTeamManager: boolean }> => {
+  const isSelf = Boolean(user.employeeId && user.employeeId === targetEmployeeId);
+  const isHr = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.PERFORMANCE_MANAGE);
+  let isTeamManager = false;
+  if (!isSelf && !isHr && user.permissions.includes(PERMISSIONS.PERFORMANCE_READ_TEAM) && user.employeeId) {
+    const target = await prisma.employee.findUnique({
+      where: { id: targetEmployeeId },
+      select: { reportingManagerId: true, departmentId: true },
+    });
+    if (target) {
+      isTeamManager =
+        target.reportingManagerId === user.employeeId ||
+        (user.role === 'DEPARTMENT_MANAGER' && Boolean(user.departmentId) && target.departmentId === user.departmentId);
+    }
+  }
+  return { isSelf, isHr, isTeamManager };
+};
+
 router.post('/goals', validateBody(goalSchema), asyncHandler(async (req, res) => {
-  const empId = req.body.employeeId || req.user!.employeeId;
+  const user = req.user!;
+  const empId = req.body.employeeId || user.employeeId;
   if (!empId) throw ApiError.badRequest('Employee ID required');
+
+  const { isSelf, isHr, isTeamManager } = await canAccessEmployeePerf(user, empId);
+  if (!isSelf && !isHr && !isTeamManager) {
+    throw ApiError.forbidden('You can only create goals for yourself or your direct reports');
+  }
 
   const goal = await prisma.goal.create({
     data: {
       ...req.body,
       employeeId: empId,
       dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
-      createdById: req.user!.id,
+      createdById: user.id,
     },
   });
   return sendSuccess(res, goal, 'Goal created', 201);
 }));
 
 router.put('/goals/:id', validateBody(goalSchema.partial()), asyncHandler(async (req, res) => {
+  const existing = await prisma.goal.findUnique({ where: { id: String(req.params.id) } });
+  if (!existing) throw ApiError.notFound('Goal not found');
+
+  const { isSelf, isHr, isTeamManager } = await canAccessEmployeePerf(req.user!, existing.employeeId);
+  if (!isSelf && !isHr && !isTeamManager) {
+    throw ApiError.forbidden('You do not have permission to update this goal');
+  }
+
+  const data: Record<string, unknown> = { ...req.body };
+  delete data.employeeId;
+  if (req.body.dueDate) data.dueDate = new Date(req.body.dueDate);
+
   const updated = await prisma.goal.update({
-    where: { id: String(req.params.id) },
-    data: {
-      ...req.body,
-      ...(req.body.dueDate ? { dueDate: new Date(req.body.dueDate) } : {}),
-    },
+    where: { id: existing.id },
+    data,
   });
   return sendSuccess(res, updated, 'Goal updated');
 }));
@@ -162,16 +198,39 @@ router.post(
 );
 
 router.put('/reviews/:id', validateBody(reviewUpdateSchema), asyncHandler(async (req, res) => {
+  const user = req.user!;
   const existing = await prisma.performanceReview.findUnique({ where: { id: String(req.params.id) } });
   if (!existing) throw ApiError.notFound('Performance review not found');
 
+  const { isSelf, isHr, isTeamManager } = await canAccessEmployeePerf(user, existing.employeeId);
+  const isAssignedReviewer = Boolean(user.employeeId && existing.reviewerId === user.employeeId);
+  const canManagerReview = (isTeamManager || isAssignedReviewer) && !isSelf;
+
+  if (!isSelf && !isHr && !canManagerReview) {
+    throw ApiError.forbidden('You do not have permission to update this performance review');
+  }
+
   const d = req.body;
+
+  if (d.submitStage === 'SELF' && !isSelf && !isHr) {
+    throw ApiError.forbidden('Only the employee can submit a self-assessment');
+  }
+  if (d.submitStage === 'MANAGER' && !canManagerReview && !isHr) {
+    throw ApiError.forbidden('Only an assigned manager or HR can submit a manager review');
+  }
+  if (d.submitStage === 'HR' && (!isHr || (isSelf && user.role !== 'SUPER_ADMIN'))) {
+    throw ApiError.forbidden('Only HR can finalize a performance review');
+  }
+
+  const allowRatingsAndManagerFields = canManagerReview || (isHr && !isSelf) || user.role === 'SUPER_ADMIN';
+  const allowHrFields = (isHr && !isSelf) || user.role === 'SUPER_ADMIN';
+
   const ratings = [
-    d.technicalRating ?? existing.technicalRating,
-    d.communicationRating ?? existing.communicationRating,
-    d.teamworkRating ?? existing.teamworkRating,
-    d.productivityRating ?? existing.productivityRating,
-    d.leadershipRating ?? existing.leadershipRating,
+    (allowRatingsAndManagerFields ? d.technicalRating : undefined) ?? existing.technicalRating,
+    (allowRatingsAndManagerFields ? d.communicationRating : undefined) ?? existing.communicationRating,
+    (allowRatingsAndManagerFields ? d.teamworkRating : undefined) ?? existing.teamworkRating,
+    (allowRatingsAndManagerFields ? d.productivityRating : undefined) ?? existing.productivityRating,
+    (allowRatingsAndManagerFields ? d.leadershipRating : undefined) ?? existing.leadershipRating,
   ].filter((n): n is number => typeof n === 'number');
 
   const overallRating =
@@ -185,17 +244,21 @@ router.put('/reviews/:id', validateBody(reviewUpdateSchema), asyncHandler(async 
   const updated = await prisma.performanceReview.update({
     where: { id: existing.id },
     data: {
-      technicalRating: d.technicalRating,
-      communicationRating: d.communicationRating,
-      teamworkRating: d.teamworkRating,
-      productivityRating: d.productivityRating,
-      leadershipRating: d.leadershipRating,
-      overallRating,
-      selfAssessment: d.selfAssessment,
-      managerFeedback: d.managerFeedback,
-      hrFeedback: d.hrFeedback,
-      pipRequired: d.pipRequired,
-      promotionRecommended: d.promotionRecommended,
+      ...(allowRatingsAndManagerFields
+        ? {
+            technicalRating: d.technicalRating,
+            communicationRating: d.communicationRating,
+            teamworkRating: d.teamworkRating,
+            productivityRating: d.productivityRating,
+            leadershipRating: d.leadershipRating,
+            overallRating,
+            managerFeedback: d.managerFeedback,
+            pipRequired: d.pipRequired,
+            promotionRecommended: d.promotionRecommended,
+          }
+        : {}),
+      ...(isSelf || isHr ? { selfAssessment: d.selfAssessment } : {}),
+      ...(allowHrFields ? { hrFeedback: d.hrFeedback } : {}),
       status: nextStatus,
       ...(d.submitStage === 'SELF' ? { submittedAt: new Date() } : {}),
       ...(d.submitStage === 'HR' ? { completedAt: new Date() } : {}),

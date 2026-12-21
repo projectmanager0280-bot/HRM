@@ -114,7 +114,7 @@ export const TrainingPage: React.FC = () => {
           <Card key={c.id}>
             <div className="flex justify-between items-start">
               <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#EFF6FF] text-[#155DFC]">{c.category}</span>
-              {c.isMandatory && <StatusBadge status="URGENT" variant="danger" />}
+              {c.isMandatory && <StatusBadge status="MANDATORY" variant="danger" />}
             </div>
             <h4 className="text-sm font-bold text-[#0B223D] mt-2">{c.title}</h4>
             <p className="text-xs text-[#64748B] mt-1 line-clamp-2">{c.description}</p>

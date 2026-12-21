@@ -48,8 +48,19 @@ router.post(
   authorizePermissions(PERMISSIONS.TRAINING_MANAGE),
   validateBody(courseSchema),
   asyncHandler(async (req, res) => {
-    const count = await prisma.trainingCourse.count();
-    const code = req.body.code || `TRN-${String(count + 1).padStart(3, '0')}`;
+    let code = req.body.code;
+    if (!code) {
+      const existingCourses = await prisma.trainingCourse.findMany({
+        where: { code: { startsWith: 'TRN-' } },
+        select: { code: true },
+      });
+      let maxNum = 0;
+      for (const row of existingCourses) {
+        const num = parseInt(row.code.slice(4), 10);
+        if (Number.isFinite(num) && num > maxNum) maxNum = num;
+      }
+      code = `TRN-${String(maxNum + 1).padStart(3, '0')}`;
+    }
     const course = await prisma.trainingCourse.create({
       data: { ...req.body, code },
     });

@@ -23,7 +23,7 @@ const CATEGORIES = [
 ];
 
 export const DocumentsPage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showToast } = useToast();
   const canManage = hasPermission('documents:manage');
 
@@ -156,24 +156,35 @@ export const DocumentsPage: React.FC = () => {
                       size="sm"
                       icon={<CheckCircle className="w-3.5 h-3.5" />}
                       onClick={async () => {
-                        await api.patch(`/documents/${d.id}/verify`);
-                        showToast('Document verified');
-                        loadDocs();
+                        try {
+                          await api.patch(`/documents/${d.id}/verify`);
+                          showToast('Document verified');
+                          loadDocs();
+                        } catch (err) {
+                          showToast(getErrorMessage(err), 'error');
+                        }
                       }}
                     >
                       Verify
                     </Button>
                   )}
-                  <button
-                    onClick={async () => {
-                      await api.delete(`/documents/${d.id}`);
-                      showToast('Document removed');
-                      loadDocs();
-                    }}
-                    className="p-1.5 text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {(canManage || (d.employeeId && d.employeeId === user?.employee?.id)) && (
+                    <button
+                      onClick={async () => {
+                        try {
+                          await api.delete(`/documents/${d.id}`);
+                          showToast('Document removed');
+                          loadDocs();
+                        } catch (err) {
+                          showToast(getErrorMessage(err), 'error');
+                        }
+                      }}
+                      className="p-1.5 text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer"
+                      title="Delete document"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             </Card>

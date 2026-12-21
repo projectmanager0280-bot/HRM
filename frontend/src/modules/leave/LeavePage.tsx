@@ -77,9 +77,10 @@ export const LeavePage: React.FC = () => {
   };
 
   const handleReview = async (id: string, action: 'APPROVE' | 'REJECT' | 'REQUEST_CLARIFICATION') => {
-    const comment = window.prompt(`Optional comment for ${action.toLowerCase()}:`) || undefined;
+    const comment = window.prompt(`Optional comment for ${action.toLowerCase()} (click Cancel to abort):`);
+    if (comment === null) return;
     try {
-      await api.patch(`/leave/requests/${id}/review`, { action, comment });
+      await api.patch(`/leave/requests/${id}/review`, { action, comment: comment || undefined });
       showToast('Leave request updated');
       loadLeave();
     } catch (err) {
@@ -130,7 +131,7 @@ export const LeavePage: React.FC = () => {
 
       {/* Leave Balances Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 mb-6">
-        {balances.slice(0, 5).map((b) => (
+        {balances.map((b) => (
           <Card key={b.id} className="p-4">
             <div className="flex items-center gap-2 mb-1">
               <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.leaveType.color }} />

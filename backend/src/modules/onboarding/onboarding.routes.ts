@@ -238,9 +238,17 @@ router.patch(
           finalSettlementPaid: req.body.finalSettlementPaid ?? true,
         },
       });
-      await tx.employee.update({
+      const emp = await tx.employee.update({
         where: { id: proc.employeeId },
         data: { status: 'INACTIVE', lifecycleStage: 'ALUMNI' },
+      });
+      await tx.user.update({
+        where: { id: emp.userId },
+        data: { status: 'INACTIVE' },
+      });
+      await tx.refreshToken.updateMany({
+        where: { userId: emp.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
       });
       return saved;
     });

@@ -13,7 +13,7 @@ export const ProtectedRoute: React.FC<{
       <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#155DFC] animate-pulse" />
-          <p className="text-xs text-[#64748B]">Loading PulseHR workspace...</p>
+          <p className="text-xs text-[#64748B]">Loading Zulu HRM workspace...</p>
         </div>
       </div>
     );

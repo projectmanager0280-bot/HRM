@@ -1,11 +1,40 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { prisma } from '../../database/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { sendSuccess } from '../../utils/apiResponse';
 import { parsePagination } from '../../utils/pagination';
 import { authenticate, authorizePermissions } from '../../middleware/auth.middleware';
+import { validateBody } from '../../middleware/validate.middleware';
 import { PERMISSIONS } from '../../config/permissions';
 import { createAuditLog } from '../../services/audit.service';
+
+const companySettingsSchema = z.object({
+  companyName: z.string().min(2).max(150).optional(),
+  logoUrl: z.string().max(500).optional().nullable(),
+  address: z.string().max(300).optional().nullable(),
+  phone: z.string().max(40).optional().nullable(),
+  email: z.string().email().optional().nullable().or(z.literal('')),
+  website: z.string().max(200).optional().nullable(),
+  primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  secondaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  borderColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  timezone: z.string().max(60).optional(),
+  currency: z.string().min(2).max(10).optional(),
+  employeeIdPrefix: z.string().min(2).max(10).optional(),
+  workStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  workEndTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  gracePeriodMinutes: z.number().int().min(0).max(120).optional(),
+  breakDurationMinutes: z.number().int().min(0).max(240).optional(),
+  overtimeEnabled: z.boolean().optional(),
+  overtimeMultiplier: z.number().min(1).max(5).optional(),
+  workDays: z.array(z.string()).optional(),
+  probationDaysDefault: z.number().int().min(0).max(365).optional(),
+  payrollCycleDay: z.number().int().min(1).max(28).optional(),
+  leaveApprovalLevels: z.number().int().min(1).max(3).optional(),
+});
 
 const router = Router();
 router.use(authenticate);
@@ -22,12 +51,17 @@ router.get('/company', asyncHandler(async (_req, res) => {
 router.put(
   '/company',
   authorizePermissions(PERMISSIONS.SETTINGS_MANAGE),
+  validateBody(companySettingsSchema),
   asyncHandler(async (req, res) => {
     const existing = await prisma.companySettings.findUnique({ where: { id: 'default' } });
+    const data = {
+      ...req.body,
+      ...(req.body.email === '' ? { email: null } : {}),
+    };
     const updated = await prisma.companySettings.upsert({
       where: { id: 'default' },
-      update: req.body,
-      create: { id: 'default', ...req.body },
+      update: data,
+      create: { id: 'default', ...data },
     });
 
     await createAuditLog({

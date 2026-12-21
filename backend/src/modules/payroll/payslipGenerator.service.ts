@@ -96,14 +96,33 @@ function toArgb(hex: string, fallback = 'FF211C36'): string {
   return fallback;
 }
 
+function detectImageExtension(filePath: string): 'png' | 'jpeg' | null {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(4);
+    fs.readSync(fd, buf, 0, 4, 0);
+    fs.closeSync(fd);
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+    if (buf[0] === 0xff && buf[1] === 0xd8) return 'jpeg';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveLogoPath(logoUrl?: string | null): string | null {
-  if (!logoUrl) return null;
-  const cleaned = logoUrl.replace(/^\/+/, '');
-  const candidates = [
-    path.resolve(process.cwd(), cleaned),
-    path.resolve(process.cwd(), 'uploads', path.basename(cleaned)),
-    path.resolve(process.cwd(), '..', 'frontend', 'public', cleaned),
-  ];
+  const candidates: string[] = [];
+  if (logoUrl) {
+    const cleaned = logoUrl.replace(/^\/+/, '');
+    candidates.push(
+      path.resolve(process.cwd(), cleaned),
+      path.resolve(process.cwd(), 'uploads', path.basename(cleaned)),
+      path.resolve(process.cwd(), '..', 'frontend', 'public', cleaned)
+    );
+  }
+  candidates.push(
+    path.resolve(process.cwd(), '..', 'frontend', 'public', 'images', 'zulu-logo.png')
+  );
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
       return candidate;
@@ -117,38 +136,39 @@ function formatAmount(val: number): string {
 }
 
 /**
- * Generates an Excel (.xlsx) payslip matching the reference Excel templates
- * with dynamic company branding, logo, and employee/salary data.
+ * Generates an Excel (.xlsx) payslip matching the Zulu Technologies reference PDF format
+ * with logo, deep navy banners, crisp black outer/inner borders, and dynamic data.
  */
 export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet(payload.monthName.slice(0, 3));
+  const sheet = workbook.addWorksheet(payload.monthName.slice(0, 3), {
+    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 },
+  });
 
-  const primaryArgb = toArgb(payload.company.primaryColor, 'FF211C36');
-  const textArgb = toArgb(payload.company.textColor, 'FF1E293B');
-  const borderArgb = toArgb(payload.company.borderColor, 'FFCBD5E1');
+  const primaryArgb = toArgb(payload.company.primaryColor, 'FF0B1F52');
+  const blackArgb = 'FF000000';
   const whiteArgb = 'FFFFFFFF';
 
   // Column widths matching reference B..J
-  sheet.getColumn('A').width = 3;
+  sheet.getColumn('A').width = 2;
   sheet.getColumn('B').width = 16;
-  sheet.getColumn('C').width = 14;
+  sheet.getColumn('C').width = 15;
   sheet.getColumn('D').width = 16;
   sheet.getColumn('E').width = 12;
   sheet.getColumn('F').width = 12;
   sheet.getColumn('G').width = 16;
-  sheet.getColumn('H').width = 14;
+  sheet.getColumn('H').width = 15;
   sheet.getColumn('I').width = 12;
   sheet.getColumn('J').width = 16;
 
-  const thinBorder: Partial<ExcelJS.Borders> = {
-    top: { style: 'thin', color: { argb: borderArgb } },
-    left: { style: 'thin', color: { argb: borderArgb } },
-    bottom: { style: 'thin', color: { argb: borderArgb } },
-    right: { style: 'thin', color: { argb: borderArgb } },
+  const blackBorder: Partial<ExcelJS.Borders> = {
+    top: { style: 'thin', color: { argb: blackArgb } },
+    left: { style: 'thin', color: { argb: blackArgb } },
+    bottom: { style: 'thin', color: { argb: blackArgb } },
+    right: { style: 'thin', color: { argb: blackArgb } },
   };
 
-  // Company Header (Rows 3..7)
+  // Company Header (Rows 3..7) inside boxed frame
   const addressLines = (payload.company.address || '')
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -164,41 +184,65 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
     .join(' | ');
 
   const headerTexts = [
-    { row: 3, text: payload.company.companyName.toUpperCase(), bold: true, size: 14, color: primaryArgb },
-    { row: 4, text: line1, bold: false, size: 10, color: textArgb },
-    { row: 5, text: line2, bold: false, size: 10, color: textArgb },
-    { row: 6, text: line3, bold: false, size: 10, color: textArgb },
-    { row: 7, text: contactLine, bold: false, size: 10, color: textArgb },
+    { row: 3, text: payload.company.companyName.toUpperCase(), bold: true, size: 13 },
+    { row: 4, text: line1, bold: true, size: 9.5 },
+    { row: 5, text: line2, bold: true, size: 9.5 },
+    { row: 6, text: line3, bold: true, size: 9.5 },
+    { row: 7, text: contactLine, bold: true, size: 9.5 },
   ];
 
   for (const h of headerTexts) {
     sheet.mergeCells(`B${h.row}:J${h.row}`);
     const cell = sheet.getCell(`B${h.row}`);
     cell.value = h.text;
-    cell.font = { name: 'Calibri', size: h.size, bold: h.bold, color: { argb: h.color } };
+    cell.font = { name: 'Calibri', size: h.size, bold: h.bold, color: { argb: blackArgb } };
     cell.alignment = { horizontal: 'right', vertical: 'middle' };
-    sheet.getRow(h.row).height = h.row === 3 ? 22 : 17;
+    sheet.getRow(h.row).height = h.row === 3 ? 22 : 16;
+    sheet.getRow(h.row).getCell(2).border = {
+      left: { style: 'medium', color: { argb: blackArgb } },
+      ...(h.row === 3 ? { top: { style: 'medium', color: { argb: blackArgb } } } : {}),
+      ...(h.row === 7 ? { bottom: { style: 'thin', color: { argb: blackArgb } } } : {}),
+    };
+    sheet.getRow(h.row).getCell(10).border = {
+      right: { style: 'medium', color: { argb: blackArgb } },
+      ...(h.row === 3 ? { top: { style: 'medium', color: { argb: blackArgb } } } : {}),
+      ...(h.row === 7 ? { bottom: { style: 'thin', color: { argb: blackArgb } } } : {}),
+    };
+    for (let col = 3; col <= 9; col++) {
+      sheet.getRow(h.row).getCell(col).border = {
+        ...(h.row === 3 ? { top: { style: 'medium', color: { argb: blackArgb } } } : {}),
+        ...(h.row === 7 ? { bottom: { style: 'thin', color: { argb: blackArgb } } } : {}),
+      };
+    }
   }
 
-  // Embed company logo if available (preserving aspect ratio)
+  // Embed company logo preserving actual format (handles JPEG stored with .png extension)
   const logoPath = resolveLogoPath(payload.company.logoUrl);
   if (logoPath) {
-    const ext = path.extname(logoPath).toLowerCase().replace('.', '');
-    if (ext === 'png' || ext === 'jpeg' || ext === 'jpg') {
+    const ext = detectImageExtension(logoPath);
+    if (ext) {
       const imageId = workbook.addImage({
-        filename: logoPath,
-        extension: ext === 'jpg' ? 'jpeg' : (ext as 'png' | 'jpeg'),
+        buffer: fs.readFileSync(logoPath) as any,
+        extension: ext,
       });
       sheet.addImage(imageId, {
-        tl: { col: 1.1, row: 2.2 },
-        ext: { width: 150, height: 60 },
+        tl: { col: 1.15, row: 2.3 },
+        ext: { width: 175, height: 68 },
       });
     }
   }
 
-  // Blank separator row 8
+  // Thin white separator row 8 with side frame borders
   sheet.mergeCells('B8:J8');
   sheet.getRow(8).height = 10;
+  for (let col = 2; col <= 10; col++) {
+    sheet.getRow(8).getCell(col).border = {
+      top: { style: 'thin', color: { argb: blackArgb } },
+      bottom: { style: 'thin', color: { argb: blackArgb } },
+      ...(col === 2 ? { left: { style: 'medium', color: { argb: blackArgb } } } : {}),
+      ...(col === 10 ? { right: { style: 'medium', color: { argb: blackArgb } } } : {}),
+    };
+  }
 
   // Month Heading Banner (Row 9)
   sheet.mergeCells('B9:J9');
@@ -207,6 +251,14 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
   monthCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: whiteArgb } };
   monthCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: primaryArgb } };
   monthCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  for (let col = 2; col <= 10; col++) {
+    sheet.getRow(9).getCell(col).border = {
+      top: { style: 'thin', color: { argb: blackArgb } },
+      bottom: { style: 'thin', color: { argb: blackArgb } },
+      ...(col === 2 ? { left: { style: 'medium', color: { argb: blackArgb } } } : {}),
+      ...(col === 10 ? { right: { style: 'medium', color: { argb: blackArgb } } } : {}),
+    };
+  }
   sheet.getRow(9).height = 22;
 
   // Employee Info Rows (starting Row 10)
@@ -245,17 +297,17 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
     cL2.value = l2;
     cV2.value = v2;
 
-    for (const c of [cL1, cL2]) {
-      c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: textArgb } };
-      c.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    }
-    for (const c of [cV1, cV2]) {
-      c.font = { name: 'Calibri', size: 10, bold: false, color: { argb: textArgb } };
+    for (const c of [cL1, cV1, cL2, cV2]) {
+      c.font = { name: 'Calibri', size: 10, bold: false, color: { argb: blackArgb } };
       c.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
     }
 
     for (let col = 2; col <= 10; col++) {
-      sheet.getRow(r).getCell(col).border = thinBorder;
+      sheet.getRow(r).getCell(col).border = {
+        ...blackBorder,
+        ...(col === 2 ? { left: { style: 'medium', color: { argb: blackArgb } } } : {}),
+        ...(col === 10 ? { right: { style: 'medium', color: { argb: blackArgb } } } : {}),
+      };
     }
     sheet.getRow(r).height = 19;
     r++;
@@ -276,14 +328,19 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
     const cell = sheet.getRow(r).getCell(col);
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: whiteArgb } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: primaryArgb } };
-    cell.border = thinBorder;
+    cell.border = {
+      top: { style: 'thin', color: { argb: blackArgb } },
+      bottom: { style: 'thin', color: { argb: blackArgb } },
+      left: { style: col === 2 ? 'medium' : col === 7 ? 'thin' : undefined, color: { argb: col === 7 ? whiteArgb : blackArgb } },
+      right: { style: col === 10 ? 'medium' : col === 6 ? 'thin' : undefined, color: { argb: col === 6 ? whiteArgb : blackArgb } },
+    };
     cell.alignment = {
       horizontal: col === 5 || col === 6 || col === 10 ? 'right' : 'left',
       vertical: 'middle',
       indent: col === 2 || col === 7 ? 1 : 0,
     };
   }
-  sheet.getRow(r).height = 20;
+  sheet.getRow(r).height = 21;
   r++;
 
   const earningsList: Array<[string, number]> = [
@@ -337,25 +394,29 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
       cDV.numFmt = '0.00';
     }
 
-    cEL.font = { name: 'Calibri', size: 10, color: { argb: textArgb } };
+    cEL.font = { name: 'Calibri', size: 10, color: { argb: blackArgb } };
     cEL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    cEV.font = { name: 'Calibri', size: 10, color: { argb: textArgb } };
+    cEV.font = { name: 'Calibri', size: 10, color: { argb: blackArgb } };
     cEV.alignment = { horizontal: 'right', vertical: 'middle' };
 
-    cDL.font = { name: 'Calibri', size: 10, color: { argb: textArgb } };
+    cDL.font = { name: 'Calibri', size: 10, color: { argb: blackArgb } };
     cDL.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    cDV.font = { name: 'Calibri', size: 10, color: { argb: textArgb } };
+    cDV.font = { name: 'Calibri', size: 10, color: { argb: blackArgb } };
     cDV.alignment = { horizontal: 'right', vertical: 'middle' };
 
     for (let col = 2; col <= 10; col++) {
-      sheet.getRow(r).getCell(col).border = thinBorder;
+      sheet.getRow(r).getCell(col).border = {
+        ...blackBorder,
+        ...(col === 2 ? { left: { style: 'medium', color: { argb: blackArgb } } } : {}),
+        ...(col === 10 ? { right: { style: 'medium', color: { argb: blackArgb } } } : {}),
+      };
     }
     sheet.getRow(r).height = 18;
     r++;
   }
   const endDataRow = r - 1;
 
-  // Total Earnings & Total Deductions Row
+  // Total Earnings & Total Deductions Row (Labels centered, values right-aligned)
   sheet.mergeCells(`B${r}:D${r}`);
   sheet.mergeCells(`E${r}:F${r}`);
   sheet.mergeCells(`G${r}:I${r}`);
@@ -378,18 +439,22 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
     const cell = sheet.getRow(r).getCell(col);
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: whiteArgb } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: primaryArgb } };
-    cell.border = thinBorder;
+    cell.border = {
+      top: { style: 'thin', color: { argb: blackArgb } },
+      bottom: { style: 'thin', color: { argb: blackArgb } },
+      left: { style: col === 2 ? 'medium' : col === 7 ? 'thin' : undefined, color: { argb: col === 7 ? whiteArgb : blackArgb } },
+      right: { style: col === 10 ? 'medium' : col === 6 ? 'thin' : undefined, color: { argb: col === 6 ? whiteArgb : blackArgb } },
+    };
     cell.alignment = {
-      horizontal: col === 5 || col === 6 || col === 10 ? 'right' : 'left',
+      horizontal: col === 5 || col === 6 || col === 10 ? 'right' : 'center',
       vertical: 'middle',
-      indent: col === 2 || col === 7 ? 1 : 0,
     };
   }
-  sheet.getRow(r).height = 20;
+  sheet.getRow(r).height = 22;
   const totalRow = r;
   r++;
 
-  // Net Salary Row
+  // Net Salary Row (Label centered across B:I, amount right-aligned in J)
   sheet.mergeCells(`B${r}:I${r}`);
   sheet.getCell(`B${r}`).value = 'Net Salary';
   sheet.getCell(`J${r}`).value = {
@@ -402,23 +467,27 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
     const cell = sheet.getRow(r).getCell(col);
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: whiteArgb } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: primaryArgb } };
-    cell.border = thinBorder;
+    cell.border = {
+      top: { style: 'thin', color: { argb: blackArgb } },
+      bottom: { style: 'medium', color: { argb: blackArgb } },
+      left: { style: col === 2 ? 'medium' : col === 10 ? 'thin' : undefined, color: { argb: col === 10 ? whiteArgb : blackArgb } },
+      right: { style: col === 10 ? 'medium' : undefined, color: { argb: blackArgb } },
+    };
     cell.alignment = {
-      horizontal: col === 10 ? 'right' : 'left',
+      horizontal: col === 10 ? 'right' : 'center',
       vertical: 'middle',
-      indent: col === 2 ? 1 : 0,
     };
   }
-  sheet.getRow(r).height = 22;
+  sheet.getRow(r).height = 23;
   r += 2;
 
-  // Footer
+  // Footer (left-aligned, regular text matching reference PDF)
   sheet.mergeCells(`B${r}:J${r}`);
   const footerCell = sheet.getCell(`B${r}`);
   footerCell.value =
     'This is a computer generated statement and does not required signature and company seal';
-  footerCell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: textArgb } };
-  footerCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  footerCell.font = { name: 'Calibri', size: 9.5, italic: false, color: { argb: '#334155'.replace('#', 'FF') } };
+  footerCell.alignment = { horizontal: 'left', vertical: 'middle' };
 
   void headerRow;
 
@@ -427,8 +496,9 @@ export async function generatePayslipExcelBuffer(payload: PayslipRenderPayload):
 }
 
 /**
- * Generates an A4 Portrait PDF payslip matching the Excel reference layout
- * with dynamic company branding, logo, and selectable text.
+ * Generates a single-page A4 Portrait PDF payslip faithfully matching the
+ * Zulu Technologies reference PDF format with outer frame, navy banners,
+ * crisp black borders, logo, and selectable text.
  */
 export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -438,34 +508,38 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const primary = payload.company.primaryColor || '#211C36';
-    const textColor = payload.company.textColor || '#1E293B';
-    const borderColor = payload.company.borderColor || '#CBD5E1';
+    const primary = payload.company.primaryColor || '#0B1F52';
+    const textColor = '#000000';
+    const borderColor = '#000000';
 
     const pageLeft = 40;
     const pageWidth = 515; // A4 width 595 - 80 margins
-    let y = 40;
+    const boxTop = 60;
+    let y = boxTop;
 
-    // 1. Company Header (Logo left + Company Info right)
+    // 1. Company Header inside boxed frame (Logo left + bold right-aligned address)
     const logoPath = resolveLogoPath(payload.company.logoUrl);
+    const headerStartY = y + 10;
+    let addrY = headerStartY;
+
     if (logoPath) {
       try {
-        doc.image(logoPath, pageLeft, y, { fit: [150, 60] });
+        doc.image(logoPath, pageLeft + 8, y + 6, { fit: [195, 72] });
       } catch {
         // Ignore invalid image format
       }
     }
 
     doc
-      .fillColor(primary)
+      .fillColor(textColor)
       .font('Helvetica-Bold')
-      .fontSize(13)
-      .text(payload.company.companyName.toUpperCase(), pageLeft, y, {
-        width: pageWidth,
+      .fontSize(12)
+      .text(payload.company.companyName.toUpperCase(), pageLeft, addrY, {
+        width: pageWidth - 8,
         align: 'right',
       });
 
-    y += 18;
+    addrY += 17;
     const addressLines = (payload.company.address || '')
       .split(/\r?\n/)
       .map((s) => s.trim())
@@ -477,20 +551,28 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
       .filter(Boolean)
       .join(' | ');
 
-    doc.fillColor(textColor).font('Helvetica').fontSize(9);
+    doc.fillColor(textColor).font('Helvetica-Bold').fontSize(8.8);
     for (const line of addressLines.slice(0, 3)) {
-      doc.text(line, pageLeft, y, { width: pageWidth, align: 'right' });
-      y += 12;
+      doc.text(line, pageLeft, addrY, { width: pageWidth - 8, align: 'right' });
+      addrY += 13;
     }
     if (contactLine) {
-      doc.text(contactLine, pageLeft, y, { width: pageWidth, align: 'right' });
-      y += 12;
+      doc.text(contactLine, pageLeft, addrY, { width: pageWidth - 8, align: 'right' });
+      addrY += 13;
     }
 
-    y = Math.max(y + 10, 115);
+    const headerBottomY = Math.max(addrY + 8, boxTop + 86);
+    doc.lineWidth(0.75).strokeColor(borderColor);
+    doc.moveTo(pageLeft, headerBottomY).lineTo(pageLeft + pageWidth, headerBottomY).stroke();
 
-    // 2. Month Banner
-    doc.rect(pageLeft, y, pageWidth, 22).fill(primary);
+    // Small white gap band matching reference PDF
+    const gapHeight = 14;
+    y = headerBottomY + gapHeight;
+    doc.moveTo(pageLeft, y).lineTo(pageLeft + pageWidth, y).stroke();
+
+    // 2. Month Banner (Deep Navy)
+    const bannerH = 22;
+    doc.rect(pageLeft, y, pageWidth, bannerH).fill(primary);
     doc
       .fillColor('#FFFFFF')
       .font('Helvetica-Bold')
@@ -499,7 +581,9 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
         width: pageWidth,
         align: 'center',
       });
-    y += 22;
+    doc.lineWidth(0.75).strokeColor(borderColor);
+    doc.rect(pageLeft, y, pageWidth, bannerH).stroke();
+    y += bannerH;
 
     // 3. Employee Info Grid
     const empRows: Array<[string, string, string, string]> = [
@@ -519,26 +603,24 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
       ]);
     }
 
-    const col1W = 100;
-    const col2W = 157;
-    const col3W = 100;
-    const col4W = 158;
+    const col1W = 115;
+    const col2W = 142;
+    const col3W = 115;
+    const col4W = 143;
     const rowH = 19;
 
     for (const [l1, v1, l2, v2] of empRows) {
-      doc.lineWidth(0.5).strokeColor(borderColor);
+      doc.lineWidth(0.6).strokeColor(borderColor);
       doc.rect(pageLeft, y, col1W, rowH).stroke();
       doc.rect(pageLeft + col1W, y, col2W, rowH).stroke();
       doc.rect(pageLeft + col1W + col2W, y, col3W, rowH).stroke();
       doc.rect(pageLeft + col1W + col2W + col3W, y, col4W, rowH).stroke();
 
-      doc.fillColor(textColor).font('Helvetica-Bold').fontSize(9);
-      doc.text(l1, pageLeft + 6, y + 5, { width: col1W - 10 });
-      doc.text(l2, pageLeft + col1W + col2W + 6, y + 5, { width: col3W - 10 });
-
-      doc.font('Helvetica').fontSize(9);
-      doc.text(v1, pageLeft + col1W + 6, y + 5, { width: col2W - 10 });
-      doc.text(v2, pageLeft + col1W + col2W + col3W + 6, y + 5, { width: col4W - 10 });
+      doc.fillColor(textColor).font('Helvetica').fontSize(8.8);
+      doc.text(l1, pageLeft + 5, y + 5, { width: col1W - 8, lineBreak: false });
+      doc.text(v1, pageLeft + col1W + 5, y + 5, { width: col2W - 8, lineBreak: false });
+      doc.text(l2, pageLeft + col1W + col2W + 5, y + 5, { width: col3W - 8, lineBreak: false });
+      doc.text(v2, pageLeft + col1W + col2W + col3W + 5, y + 5, { width: col4W - 8, lineBreak: false });
 
       y += rowH;
     }
@@ -548,17 +630,21 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
     const eValW = 92;
     const dLabelW = 165;
     const dValW = 93;
+    const halfW = eLabelW + eValW;
 
-    doc.rect(pageLeft, y, pageWidth, 20).fill(primary);
+    const tblHeaderH = 22;
+    doc.rect(pageLeft, y, pageWidth, tblHeaderH).fill(primary);
+    doc.lineWidth(0.75).strokeColor('#FFFFFF');
+    doc.moveTo(pageLeft + halfW, y).lineTo(pageLeft + halfW, y + tblHeaderH).stroke();
+    doc.lineWidth(0.6).strokeColor(borderColor);
+    doc.rect(pageLeft, y, pageWidth, tblHeaderH).stroke();
+
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(9.5);
-    doc.text('Components', pageLeft + 6, y + 5, { width: eLabelW - 10 });
-    doc.text('Salary (Rs.)', pageLeft + eLabelW, y + 5, { width: eValW - 6, align: 'right' });
-    doc.text('Deductions', pageLeft + eLabelW + eValW + 6, y + 5, { width: dLabelW - 10 });
-    doc.text('(Rs.)', pageLeft + eLabelW + eValW + dLabelW, y + 5, {
-      width: dValW - 6,
-      align: 'right',
-    });
-    y += 20;
+    doc.text('Components', pageLeft + 5, y + 6, { width: eLabelW - 8 });
+    doc.text('Salary (Rs.)', pageLeft + eLabelW, y + 6, { width: eValW - 6, align: 'right' });
+    doc.text('Deductions', pageLeft + halfW + 5, y + 6, { width: dLabelW - 8 });
+    doc.text('(Rs.)', pageLeft + halfW + dLabelW, y + 6, { width: dValW - 6, align: 'right' });
+    y += tblHeaderH;
 
     const earningsList: Array<[string, number]> = [
       ['Basic Salary', payload.earnings.basicSalary],
@@ -591,19 +677,19 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
       const [eLabel, eVal] = earningsList[i];
       const ded = deductionsList[i];
 
-      doc.lineWidth(0.5).strokeColor(borderColor);
+      doc.lineWidth(0.6).strokeColor(borderColor);
       doc.rect(pageLeft, y, eLabelW, rowH).stroke();
       doc.rect(pageLeft + eLabelW, y, eValW, rowH).stroke();
-      doc.rect(pageLeft + eLabelW + eValW, y, dLabelW, rowH).stroke();
-      doc.rect(pageLeft + eLabelW + eValW + dLabelW, y, dValW, rowH).stroke();
+      doc.rect(pageLeft + halfW, y, dLabelW, rowH).stroke();
+      doc.rect(pageLeft + halfW + dLabelW, y, dValW, rowH).stroke();
 
-      doc.fillColor(textColor).font('Helvetica').fontSize(9);
-      doc.text(eLabel, pageLeft + 6, y + 5, { width: eLabelW - 10 });
+      doc.fillColor(textColor).font('Helvetica').fontSize(8.8);
+      doc.text(eLabel, pageLeft + 5, y + 5, { width: eLabelW - 8 });
       doc.text(formatAmount(eVal), pageLeft + eLabelW, y + 5, { width: eValW - 6, align: 'right' });
 
       if (ded) {
-        doc.text(ded[0], pageLeft + eLabelW + eValW + 6, y + 5, { width: dLabelW - 10 });
-        doc.text(formatAmount(ded[1]), pageLeft + eLabelW + eValW + dLabelW, y + 5, {
+        doc.text(ded[0], pageLeft + halfW + 5, y + 5, { width: dLabelW - 8 });
+        doc.text(formatAmount(ded[1]), pageLeft + halfW + dLabelW, y + 5, {
           width: dValW - 6,
           align: 'right',
         });
@@ -611,41 +697,57 @@ export async function generatePayslipPdfBuffer(payload: PayslipRenderPayload): P
       y += rowH;
     }
 
-    // 5. Total Earnings & Total Deductions
-    doc.rect(pageLeft, y, pageWidth, 20).fill(primary);
+    // 5. Total Earnings & Total Deductions (Labels centered, values right-aligned)
+    const totalH = 26;
+    doc.rect(pageLeft, y, pageWidth, totalH).fill(primary);
+    doc.lineWidth(0.75).strokeColor('#FFFFFF');
+    doc.moveTo(pageLeft + halfW, y).lineTo(pageLeft + halfW, y + totalH).stroke();
+    doc.lineWidth(0.6).strokeColor(borderColor);
+    doc.rect(pageLeft, y, pageWidth, totalH).stroke();
+
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(9.5);
-    doc.text('Total Earnings', pageLeft + 6, y + 5, { width: eLabelW - 10 });
-    doc.text(formatAmount(payload.earnings.totalEarnings), pageLeft + eLabelW, y + 5, {
+    doc.text('Total Earnings', pageLeft, y + 8, { width: eLabelW, align: 'center' });
+    doc.text(formatAmount(payload.earnings.totalEarnings), pageLeft + eLabelW, y + 8, {
       width: eValW - 6,
       align: 'right',
     });
-    doc.text('Total Deductions', pageLeft + eLabelW + eValW + 6, y + 5, { width: dLabelW - 10 });
-    doc.text(formatAmount(payload.deductions.totalDeductions), pageLeft + eLabelW + eValW + dLabelW, y + 5, {
+    doc.text('Total Deductions', pageLeft + halfW, y + 8, { width: dLabelW, align: 'center' });
+    doc.text(formatAmount(payload.deductions.totalDeductions), pageLeft + halfW + dLabelW, y + 8, {
       width: dValW - 6,
       align: 'right',
     });
-    y += 20;
+    y += totalH;
 
-    // 6. Net Salary
-    doc.rect(pageLeft, y, pageWidth, 22).fill(primary);
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(10.5);
-    doc.text('Net Salary', pageLeft + 6, y + 6, { width: pageWidth - dValW - 10 });
-    doc.text(formatAmount(payload.netSalary), pageLeft + eLabelW + eValW + dLabelW, y + 6, {
+    // 6. Net Salary Row (Centered label across left 3 cols, amount right-aligned)
+    const netH = 24;
+    doc.rect(pageLeft, y, pageWidth, netH).fill(primary);
+    doc.lineWidth(0.75).strokeColor('#FFFFFF');
+    doc.moveTo(pageLeft + halfW + dLabelW, y).lineTo(pageLeft + halfW + dLabelW, y + netH).stroke();
+    doc.lineWidth(0.6).strokeColor(borderColor);
+    doc.rect(pageLeft, y, pageWidth, netH).stroke();
+
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(10);
+    doc.text('Net Salary', pageLeft, y + 7, { width: halfW + dLabelW, align: 'center' });
+    doc.text(formatAmount(payload.netSalary), pageLeft + halfW + dLabelW, y + 7, {
       width: dValW - 6,
       align: 'right',
     });
-    y += 36;
+    y += netH;
 
-    // 7. Footer
+    // Outer solid black frame around the entire payslip box
+    doc.lineWidth(1.5).strokeColor(borderColor);
+    doc.rect(pageLeft, boxTop, pageWidth, y - boxTop).stroke();
+
+    // 7. Footer (left-aligned, regular text matching reference PDF)
     doc
-      .fillColor(textColor)
-      .font('Helvetica-Oblique')
-      .fontSize(8.5)
+      .fillColor('#334155')
+      .font('Helvetica')
+      .fontSize(9.5)
       .text(
         'This is a computer generated statement and does not required signature and company seal',
         pageLeft,
-        y,
-        { width: pageWidth, align: 'center' }
+        y + 18,
+        { width: pageWidth, align: 'left' }
       );
 
     doc.end();

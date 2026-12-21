@@ -39,7 +39,7 @@ interface EmployeeRow {
 }
 
 export const EmployeesPage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -59,10 +59,9 @@ export const EmployeesPage: React.FC = () => {
   const [designations, setDesignations] = useState<Array<{ id: string; name: string }>>([]);
   const [branches, setBranches] = useState<Array<{ id: string; name: string }>>([]);
   const [roles, setRoles] = useState<Array<{ id: string; name: string; displayName: string }>>([]);
+  const [managers, setManagers] = useState<Array<{ id: string; firstName: string; lastName: string; employeeId: string }>>([]);
 
-  const [addOpen, setAddOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [form, setForm] = useState({
+  const initialFormState = {
     firstName: '',
     lastName: '',
     workEmail: '',
@@ -82,7 +81,7 @@ export const EmployeesPage: React.FC = () => {
     joiningDate: new Date().toISOString().split('T')[0],
     probationMonths: 3,
     status: 'ACTIVE',
-    lifecycleStage: 'ONBOARDING',
+    lifecycleStage: 'ACTIVE',
     roleName: 'EMPLOYEE',
     bankName: '',
     accountHolderName: '',
@@ -90,7 +89,11 @@ export const EmployeesPage: React.FC = () => {
     ifscCode: '',
     panNumber: '',
     basicSalary: 50000,
-  });
+  };
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState(initialFormState);
 
   const loadEmployees = async (page = 1) => {
     setLoading(true);
@@ -120,11 +123,13 @@ export const EmployeesPage: React.FC = () => {
       api.get('/designations'),
       api.get('/organization/branches'),
       hasPermission('users:read') ? api.get('/users/roles/list') : Promise.resolve({ data: { data: [] } }),
-    ]).then(([d, ds, b, r]) => {
+      api.get('/employees?limit=100'),
+    ]).then(([d, ds, b, r, empRes]) => {
       setDepartments(d.data.data || []);
       setDesignations(ds.data.data || []);
       setBranches(b.data.data || []);
       setRoles(r.data.data || []);
+      setManagers(empRes.data.data || []);
     });
   }, []);
 
@@ -139,6 +144,10 @@ export const EmployeesPage: React.FC = () => {
       const res = await fetch('/api/v1/employees/export/csv', {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(errBody?.message || 'Failed to export directory CSV');
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -163,10 +172,11 @@ export const EmployeesPage: React.FC = () => {
         branchId: form.branchId || null,
         reportingManagerId: form.reportingManagerId || null,
         dateOfBirth: form.dateOfBirth || null,
-        basicSalary: Number(form.basicSalary) || undefined,
+        basicSalary: form.basicSalary !== null && form.basicSalary !== undefined ? Number(form.basicSalary) : undefined,
       });
       showToast('Employee added successfully (Default password: Welcome@123)');
       setAddOpen(false);
+      setForm(initialFormState);
       loadEmployees(1);
     } catch (err) {
       showToast(getErrorMessage(err), 'error');
@@ -266,6 +276,36 @@ export const EmployeesPage: React.FC = () => {
       key: 'status',
       header: 'Status',
       render: (row) => <StatusBadge status={row.status} />,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (row) => (
+        <div className="flex items-center gap-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+          <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => navigate(`/employees/${row.id}`)}>
+            View / Edit
+          </Button>
+          {hasPermission('employees:deactivate') && row.id !== user?.employee?.id && (
+            <Button
+              size="sm"
+              variant="danger"
+              className="whitespace-nowrap"
+              onClick={async () => {
+                if (!window.confirm(`Remove ${row.firstName} ${row.lastName} (${row.employeeId})?`)) return;
+                try {
+                  await api.delete(`/employees/${row.id}`);
+                  showToast('Employee removed & login access revoked');
+                  loadEmployees(meta.page);
+                } catch (err) {
+                  showToast(getErrorMessage(err), 'error');
+                }
+              }}
+            >
+              Remove
+            </Button>
+          )}
+        </div>
+      ),
     },
   ];
 
@@ -425,7 +465,10 @@ export const EmployeesPage: React.FC = () => {
       {/* Add Employee Modal */}
       <Modal
         open={addOpen}
-        onClose={() => setAddOpen(false)}
+        onClose={() => {
+          setAddOpen(false);
+          setForm(initialFormState);
+        }}
         title="Add New Employee"
         subtitle="Creates employee profile, login account, leave balances, salary structure, and onboarding checklist."
         size="lg"
@@ -516,6 +559,16 @@ export const EmployeesPage: React.FC = () => {
                 ))}
               </select>
               <select
+                value={form.reportingManagerId}
+                onChange={(e) => setForm({ ...form, reportingManagerId: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              >
+                <option value="">Select Reporting Manager (Optional)</option>
+                {managers.map((m) => (
+                  <option key={m.id} value={m.id}>{m.firstName} {m.lastName} ({m.employeeId})</option>
+                ))}
+              </select>
+              <select
                 value={form.roleName}
                 onChange={(e) => setForm({ ...form, roleName: e.target.value })}
                 className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
@@ -544,6 +597,15 @@ export const EmployeesPage: React.FC = () => {
                 <option value="PART_TIME">Part Time</option>
                 <option value="CONTRACT">Contract</option>
                 <option value="INTERN">Intern</option>
+              </select>
+              <select
+                value={form.workLocationType}
+                onChange={(e) => setForm({ ...form, workLocationType: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              >
+                <option value="ONSITE">Onsite</option>
+                <option value="HYBRID">Hybrid</option>
+                <option value="REMOTE">Remote</option>
               </select>
             </div>
           </div>

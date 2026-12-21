@@ -78,11 +78,16 @@ export const PerformancePage: React.FC = () => {
   };
 
   const handleUpdateGoalProgress = async (id: string, progressPercent: number) => {
-    await api.put(`/performance/goals/${id}`, {
-      progressPercent,
-      status: progressPercent >= 100 ? 'COMPLETED' : 'IN_PROGRESS',
-    });
-    loadData();
+    try {
+      await api.put(`/performance/goals/${id}`, {
+        progressPercent,
+        status: progressPercent >= 100 ? 'COMPLETED' : 'IN_PROGRESS',
+      });
+      loadData();
+    } catch (err) {
+      showToast(getErrorMessage(err), 'error');
+      loadData();
+    }
   };
 
   const handleSubmitEval = async (stage: 'SELF' | 'MANAGER' | 'HR') => {
@@ -158,7 +163,19 @@ export const PerformancePage: React.FC = () => {
                   min={0}
                   max={100}
                   value={g.progressPercent}
-                  onChange={(e) => handleUpdateGoalProgress(g.id, Number(e.target.value))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setGoals((prev) =>
+                      prev.map((item) =>
+                        item.id === g.id
+                          ? { ...item, progressPercent: val, status: val >= 100 ? 'COMPLETED' : 'IN_PROGRESS' }
+                          : item
+                      )
+                    );
+                  }}
+                  onMouseUp={(e) => handleUpdateGoalProgress(g.id, Number((e.target as HTMLInputElement).value))}
+                  onTouchEnd={(e) => handleUpdateGoalProgress(g.id, Number((e.target as HTMLInputElement).value))}
+                  onKeyUp={(e) => handleUpdateGoalProgress(g.id, Number((e.target as HTMLInputElement).value))}
                   className="w-full accent-[#155DFC] cursor-pointer"
                 />
               </div>

@@ -9,7 +9,7 @@ import { StatusBadge } from '../../components/ui/Badge';
 import { useToast } from '../../components/ui/Toast';
 
 export const SettingsPage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<'company' | 'users' | 'roles' | 'audit'>('company');
@@ -160,8 +160,12 @@ export const SettingsPage: React.FC = () => {
                       {hasPermission('users:manage') && (
                         <select
                           value={u.status}
+                          disabled={
+                            u.id === user?.id ||
+                            (u.role?.name === 'SUPER_ADMIN' && user?.role !== 'SUPER_ADMIN')
+                          }
                           onChange={(e) => changeUserStatus(u.id, e.target.value)}
-                          className="text-xs px-2 py-1 border border-[#E2E8F0] rounded bg-white"
+                          className="text-xs px-2 py-1 border border-[#E2E8F0] rounded bg-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <option value="ACTIVE">ACTIVE</option>
                           <option value="INACTIVE">INACTIVE</option>

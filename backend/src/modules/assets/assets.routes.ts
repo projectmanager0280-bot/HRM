@@ -67,8 +67,19 @@ router.post(
   authorizePermissions(PERMISSIONS.ASSETS_MANAGE),
   validateBody(assetSchema),
   asyncHandler(async (req, res) => {
-    const count = await prisma.asset.count();
-    const assetCode = req.body.assetCode || `AST-${String(count + 1).padStart(4, '0')}`;
+    let assetCode = req.body.assetCode;
+    if (!assetCode) {
+      const existingAssets = await prisma.asset.findMany({
+        where: { assetCode: { startsWith: 'AST-' } },
+        select: { assetCode: true },
+      });
+      let maxNum = 0;
+      for (const row of existingAssets) {
+        const num = parseInt(row.assetCode.slice(4), 10);
+        if (Number.isFinite(num) && num > maxNum) maxNum = num;
+      }
+      assetCode = `AST-${String(maxNum + 1).padStart(4, '0')}`;
+    }
     const isAssigned = Boolean(req.body.assignedToId);
 
     const created = await prisma.asset.create({

@@ -107,8 +107,19 @@ router.post(
   authorizePermissions(PERMISSIONS.RECRUITMENT_MANAGE),
   validateBody(jobSchema),
   asyncHandler(async (req, res) => {
-    const count = await prisma.jobOpening.count();
-    const code = req.body.code || `JOB-${String(count + 1).padStart(4, '0')}`;
+    let code = req.body.code;
+    if (!code) {
+      const existingJobs = await prisma.jobOpening.findMany({
+        where: { code: { startsWith: 'JOB-' } },
+        select: { code: true },
+      });
+      let maxNum = 0;
+      for (const row of existingJobs) {
+        const num = parseInt(row.code.slice(4), 10);
+        if (Number.isFinite(num) && num > maxNum) maxNum = num;
+      }
+      code = `JOB-${String(maxNum + 1).padStart(4, '0')}`;
+    }
     const job = await prisma.jobOpening.create({
       data: {
         ...req.body,
@@ -265,8 +276,18 @@ router.patch(
   authorizePermissions(PERMISSIONS.RECRUITMENT_MANAGE, PERMISSIONS.RECRUITMENT_READ),
   validateBody(interviewFeedbackSchema),
   asyncHandler(async (req, res) => {
+    const existing = await prisma.interview.findUnique({ where: { id: String(req.params.id) } });
+    if (!existing) throw ApiError.notFound('Interview not found');
+
+    const canManage =
+      req.user!.role === 'SUPER_ADMIN' || req.user!.permissions.includes(PERMISSIONS.RECRUITMENT_MANAGE);
+    const isInterviewer = Boolean(req.user!.employeeId && existing.interviewerId === req.user!.employeeId);
+    if (!canManage && !isInterviewer) {
+      throw ApiError.forbidden('Only HR or the assigned interviewer can submit interview feedback');
+    }
+
     const updated = await prisma.interview.update({
-      where: { id: String(req.params.id) },
+      where: { id: existing.id },
       data: req.body,
     });
     return sendSuccess(res, updated, 'Interview feedback saved');

@@ -10,15 +10,26 @@ router.use(authenticate);
 router.use(authorizePermissions(PERMISSIONS.REPORTS_TEAM, PERMISSIONS.REPORTS_HR, PERMISSIONS.REPORTS_ALL));
 
 router.get('/overview', asyncHandler(async (req, res) => {
+  const user = req.user!;
+  const isAllReports =
+    user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.REPORTS_ALL);
+  const isHrReports = isAllReports || user.permissions.includes(PERMISSIONS.REPORTS_HR);
+  const canSeePayroll = isAllReports || user.permissions.includes(PERMISSIONS.PAYROLL_READ);
+  const canSeeRecruitment =
+    isHrReports ||
+    user.permissions.includes(PERMISSIONS.RECRUITMENT_READ) ||
+    user.permissions.includes(PERMISSIONS.RECRUITMENT_MANAGE);
+
   const startDate = typeof req.query.startDate === 'string'
     ? new Date(req.query.startDate)
     : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   const endDate = typeof req.query.endDate === 'string'
     ? new Date(req.query.endDate)
     : new Date();
-  const departmentId = typeof req.query.departmentId === 'string' && req.query.departmentId
+  const requestedDepartmentId = typeof req.query.departmentId === 'string' && req.query.departmentId
     ? req.query.departmentId
     : undefined;
+  const departmentId = isHrReports ? requestedDepartmentId : (user.departmentId || undefined);
 
   const [
     employees,
@@ -34,7 +45,7 @@ router.get('/overview', asyncHandler(async (req, res) => {
       include: { department: { select: { name: true } } },
     }),
     prisma.department.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(departmentId && !isHrReports ? { id: departmentId } : {}) },
       include: { _count: { select: { employees: { where: { deletedAt: null } } } } },
     }),
     prisma.attendance.findMany({
@@ -54,17 +65,19 @@ router.get('/overview', asyncHandler(async (req, res) => {
         employee: { select: { department: { select: { name: true } } } },
       },
     }),
-    prisma.payrollRun.findMany({
-      orderBy: [{ year: 'desc' }, { month: 'desc' }],
-      take: 6,
-      include: {
-        payslips: {
-          include: { employee: { select: { department: { select: { name: true } } } } },
-        },
-      },
-    }),
-    prisma.jobOpening.findMany(),
-    prisma.candidate.findMany(),
+    canSeePayroll
+      ? prisma.payrollRun.findMany({
+          orderBy: [{ year: 'desc' }, { month: 'desc' }],
+          take: 6,
+          include: {
+            payslips: {
+              include: { employee: { select: { department: { select: { name: true } } } } },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    canSeeRecruitment ? prisma.jobOpening.findMany() : Promise.resolve([]),
+    canSeeRecruitment ? prisma.candidate.findMany() : Promise.resolve([]),
   ]);
 
   const statusBreakdown = employees.reduce<Record<string, number>>((acc, e) => {

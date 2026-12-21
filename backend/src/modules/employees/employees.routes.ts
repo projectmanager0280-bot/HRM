@@ -343,6 +343,22 @@ router.get('/:id', asyncHandler(async (req, res) => {
   });
 }));
 
+const generateNextEmployeeCode = async (prefix: string): Promise<string> => {
+  const existingCodes = await prisma.employee.findMany({
+    where: { employeeId: { startsWith: `${prefix}-` } },
+    select: { employeeId: true },
+  });
+  let maxNum = 0;
+  for (const row of existingCodes) {
+    const match = row.employeeId.slice(prefix.length + 1).match(/^\d+$/);
+    if (match) {
+      const num = parseInt(match[0], 10);
+      if (num > maxNum) maxNum = num;
+    }
+  }
+  return `${prefix}-${String(maxNum + 1).padStart(4, '0')}`;
+};
+
 router.post(
   '/',
   authorizePermissions(PERMISSIONS.EMPLOYEES_CREATE),
@@ -355,8 +371,7 @@ router.post(
 
     let employeeCode = data.employeeId;
     if (!employeeCode) {
-      const count = await prisma.employee.count();
-      employeeCode = `${prefix}-${String(count + 1).padStart(4, '0')}`;
+      employeeCode = await generateNextEmployeeCode(prefix);
     }
 
     const role = await prisma.role.findUnique({
@@ -365,6 +380,13 @@ router.post(
     if (!role) throw ApiError.badRequest('Invalid role selected');
     if (role.name === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
       throw ApiError.forbidden('Only Super Admin can create Super Admin accounts');
+    }
+    if (
+      role.name === 'ADMIN' &&
+      req.user!.role !== 'SUPER_ADMIN' &&
+      !req.user!.permissions.includes(PERMISSIONS.USERS_MANAGE)
+    ) {
+      throw ApiError.forbidden('Insufficient permissions to create Admin accounts');
     }
 
     const tempPassword = data.initialPassword || 'Welcome@123';
@@ -522,12 +544,26 @@ router.put(
 
     const isSelf = user.employeeId === existing.id;
     const canUpdate = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.EMPLOYEES_UPDATE);
+    const canDeactivate = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.EMPLOYEES_DEACTIVATE);
+    const canViewFinancial =
+      isSelf || user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.EMPLOYEES_FINANCIAL_READ);
 
     if (!canUpdate && !isSelf) {
       throw ApiError.forbidden('You do not have permission to update this employee');
     }
 
     const payload = { ...req.body };
+
+    if (
+      !canDeactivate &&
+      (payload.status === 'INACTIVE' ||
+        payload.status === 'TERMINATED' ||
+        payload.lifecycleStage === 'TERMINATED' ||
+        payload.lifecycleStage === 'ALUMNI')
+    ) {
+      throw ApiError.forbidden('You do not have permission to deactivate or terminate employees');
+    }
+
     // Employees updating themselves can only update permitted personal fields
     const allowedData: Record<string, unknown> = canUpdate
       ? {
@@ -558,9 +594,44 @@ router.put(
     delete allowedData.medicalAllowance;
     delete allowedData.specialAllowance;
 
-    const updated = await prisma.employee.update({
-      where: { id: existing.id },
-      data: allowedData,
+    // Protect financial fields from roles without financial access (e.g. HR_EXECUTIVE)
+    if (!canViewFinancial) {
+      delete allowedData.bankName;
+      delete allowedData.accountHolderName;
+      delete allowedData.accountNumber;
+      delete allowedData.ifscCode;
+      delete allowedData.panNumber;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const emp = await tx.employee.update({
+        where: { id: existing.id },
+        data: allowedData,
+      });
+
+      const shouldDeactivateUser =
+        payload.status === 'INACTIVE' || payload.status === 'TERMINATED';
+      const emailChanged =
+        canUpdate && typeof payload.workEmail === 'string' && payload.workEmail !== existing.workEmail;
+
+      if (shouldDeactivateUser || emailChanged) {
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: {
+            ...(emailChanged ? { email: payload.workEmail } : {}),
+            ...(shouldDeactivateUser ? { status: 'INACTIVE' } : {}),
+          },
+        });
+      }
+
+      if (shouldDeactivateUser) {
+        await tx.refreshToken.updateMany({
+          where: { userId: existing.userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+
+      return emp;
     });
 
     await createAuditLog({
@@ -568,11 +639,15 @@ router.put(
       module: 'EMPLOYEES',
       recordId: existing.id,
       req,
-      previousValues: existing,
-      newValues: updated,
+      previousValues: sanitizeFinancialFields(existing as unknown as Record<string, unknown>, false),
+      newValues: sanitizeFinancialFields(updated as unknown as Record<string, unknown>, false),
     });
 
-    return sendSuccess(res, updated, 'Employee updated successfully');
+    return sendSuccess(
+      res,
+      sanitizeFinancialFields(updated as unknown as Record<string, unknown>, canViewFinancial),
+      'Employee updated successfully'
+    );
   })
 );
 
@@ -586,6 +661,12 @@ router.post(
 
     const { eventType, title, description, effectiveDate, newDepartmentId, newDesignationId, newReportingManagerId } =
       req.body;
+
+    const canDeactivate =
+      req.user!.role === 'SUPER_ADMIN' || req.user!.permissions.includes(PERMISSIONS.EMPLOYEES_DEACTIVATE);
+    if ((eventType === 'TERMINATED' || eventType === 'OFFBOARDED') && !canDeactivate) {
+      throw ApiError.forbidden('You do not have permission to terminate or offboard employees');
+    }
 
     const stageMap: Record<string, { lifecycleStage: string; status: string }> = {
       ONBOARDING: { lifecycleStage: 'ONBOARDING', status: 'PROBATION' },
@@ -628,6 +709,10 @@ router.post(
           where: { id: existing.userId },
           data: { status: 'INACTIVE' },
         });
+        await tx.refreshToken.updateMany({
+          where: { userId: existing.userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
       }
 
       return { employee: updated, event };
@@ -651,9 +736,37 @@ router.post(
   validateBody(bulkStatusSchema),
   asyncHandler(async (req, res) => {
     const { employeeIds, status } = req.body;
-    await prisma.employee.updateMany({
-      where: { id: { in: employeeIds }, deletedAt: null },
-      data: { status },
+    const isDeactivating = status === 'INACTIVE' || status === 'TERMINATED';
+    const canDeactivate =
+      req.user!.role === 'SUPER_ADMIN' || req.user!.permissions.includes(PERMISSIONS.EMPLOYEES_DEACTIVATE);
+
+    if (isDeactivating && !canDeactivate) {
+      throw ApiError.forbidden('You do not have permission to deactivate or terminate employees');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.employee.updateMany({
+        where: { id: { in: employeeIds }, deletedAt: null },
+        data: { status },
+      });
+
+      if (isDeactivating) {
+        const targets = await tx.employee.findMany({
+          where: { id: { in: employeeIds }, deletedAt: null },
+          select: { userId: true },
+        });
+        const userIds = targets.map((t) => t.userId);
+        if (userIds.length > 0) {
+          await tx.user.updateMany({
+            where: { id: { in: userIds } },
+            data: { status: 'INACTIVE' },
+          });
+          await tx.refreshToken.updateMany({
+            where: { userId: { in: userIds }, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+      }
     });
 
     await createAuditLog({
@@ -682,6 +795,10 @@ router.delete(
       prisma.user.update({
         where: { id: existing.userId },
         data: { deletedAt: new Date(), status: 'INACTIVE' },
+      }),
+      prisma.refreshToken.updateMany({
+        where: { userId: existing.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
       }),
     ]);
 

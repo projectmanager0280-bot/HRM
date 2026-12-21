@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import archiver from 'archiver';
+import * as archiverPkg from 'archiver';
 import { prisma } from '../../database/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { sendSuccess } from '../../utils/apiResponse';
@@ -172,14 +172,14 @@ router.post(
 
     const structures = await prisma.salaryStructure.findMany({
       where: { employee: { deletedAt: null, status: { not: 'TERMINATED' } } },
-      include: { employee: true },
+      include: { employee: { include: { department: true, designation: true, branch: true } } },
     });
 
     if (structures.length === 0) {
       throw ApiError.badRequest('No employee salary structures configured to run payroll');
     }
 
-    const [attendances, unpaidLeaves] = await Promise.all([
+    const [attendances, unpaidLeaves, paidLeaves, company] = await Promise.all([
       prisma.attendance.findMany({
         where: { date: { gte: periodStart, lte: periodEnd } },
       }),
@@ -191,6 +191,15 @@ router.post(
           endDate: { gte: periodStart },
         },
       }),
+      prisma.leaveRequest.findMany({
+        where: {
+          status: 'APPROVED',
+          leaveType: { isPaid: true },
+          startDate: { lte: periodEnd },
+          endDate: { gte: periodStart },
+        },
+      }),
+      prisma.companySettings.findUnique({ where: { id: 'default' } }),
     ]);
 
     const run = await prisma.$transaction(async (tx) => {
@@ -216,6 +225,9 @@ router.post(
         const overtimeHours = Math.round((overtimeMinutes / 60) * 10) / 10;
 
         const empUnpaid = unpaidLeaves
+          .filter((l) => l.employeeId === st.employeeId)
+          .reduce((sum, l) => sum + l.totalDays, 0);
+        const empPaidLeave = paidLeaves
           .filter((l) => l.employeeId === st.employeeId)
           .reduce((sum, l) => sum + l.totalDays, 0);
 
@@ -252,7 +264,7 @@ router.post(
             year,
             workingDays,
             presentDays,
-            paidLeaveDays: 0,
+            paidLeaveDays: empPaidLeave,
             unpaidLeaveDays: empUnpaid,
             overtimeHours,
             basicSalary: st.basicSalary,
@@ -268,6 +280,21 @@ router.post(
             otherDeductions: st.otherDeductions,
             totalDeductions: empTotalDeductions,
             netSalary,
+            snapshotCompany: company || undefined,
+            snapshotEmployee: {
+              empName: `${st.employee.firstName} ${st.employee.lastName}`.trim(),
+              empId: st.employee.employeeId,
+              designation: st.employee.designation?.name || 'N/A',
+              department: st.employee.department?.name || 'N/A',
+              location: st.employee.branch?.city || st.employee.branch?.name || st.employee.workLocationType || 'N/A',
+              dateOfJoining: formatDateStr(st.employee.joiningDate),
+              dateOfBirth: formatDateStr(st.employee.dateOfBirth),
+              bankName: st.employee.bankName || 'N/A',
+              accountNo: st.employee.accountNumber || 'N/A',
+              panNo: st.employee.panNumber || 'N/A',
+              uanNo: (st.employee as any).uanNumber || 'N/A',
+              pfNo: (st.employee as any).pfNumber || 'N/A',
+            },
           },
         });
       }
@@ -301,6 +328,9 @@ router.post(
   asyncHandler(async (req, res) => {
     const run = await prisma.payrollRun.findUnique({ where: { id: String(req.params.id) } });
     if (!run) throw ApiError.notFound('Payroll run not found');
+    if (run.status === 'APPROVED' || run.status === 'PAID') {
+      throw ApiError.badRequest(`Payroll run is already ${run.status.toLowerCase()}`);
+    }
 
     const updated = await prisma.payrollRun.update({
       where: { id: run.id },
@@ -327,6 +357,12 @@ router.post(
       include: { payslips: { include: { employee: { select: { userId: true } } } } },
     });
     if (!run) throw ApiError.notFound('Payroll run not found');
+    if (run.status === 'PAID') {
+      throw ApiError.badRequest('Payroll run is already finalized and paid');
+    }
+    if (run.status !== 'APPROVED') {
+      throw ApiError.badRequest('Payroll run must be approved before it can be finalized');
+    }
 
     const now = new Date();
     const updated = await prisma.$transaction(async (tx) => {
@@ -679,16 +715,16 @@ function buildPayslipPayload(payslip: any, company: any): PayslipRenderPayload {
     monthName: getMonthName(payslip.month),
     year: payslip.year,
     company: {
-      companyName: snapCompany.companyName || company?.companyName || 'Company Name',
-      address: snapCompany.address || company?.address || '',
-      phone: snapCompany.phone || company?.phone || '',
-      website: snapCompany.website || company?.website || '',
-      logoUrl: snapCompany.logoUrl ?? company?.logoUrl ?? null,
-      primaryColor: snapCompany.primaryColor || company?.primaryColor || '#211C36',
+      companyName: snapCompany.companyName || company?.companyName || 'ZULU TECHNOLOGIES PVT. LTD.',
+      address: snapCompany.address || company?.address || 'B No: 106, 18th Main, 5th Cross,\nBTM 2nd State, BTM Layout\nKarnataka-560076.',
+      phone: snapCompany.phone || company?.phone || '+91-8019766761',
+      website: snapCompany.website || company?.website || 'www.zuluink.com',
+      logoUrl: snapCompany.logoUrl ?? company?.logoUrl ?? '/images/zulu-logo.png',
+      primaryColor: snapCompany.primaryColor || company?.primaryColor || '#0B1F52',
       secondaryColor: snapCompany.secondaryColor || company?.secondaryColor || '#632A68',
       accentColor: snapCompany.accentColor || company?.accentColor || '#F15B45',
-      textColor: snapCompany.textColor || company?.textColor || '#1E293B',
-      borderColor: snapCompany.borderColor || company?.borderColor || '#CBD5E1',
+      textColor: snapCompany.textColor || company?.textColor || '#000000',
+      borderColor: snapCompany.borderColor || company?.borderColor || '#000000',
     },
     employee: {
       empName:
@@ -696,11 +732,11 @@ function buildPayslipPayload(payslip: any, company: any): PayslipRenderPayload {
       empId: snapEmp.empId || emp.employeeId || 'N/A',
       designation: snapEmp.designation || emp.designation?.name || 'N/A',
       department: snapEmp.department || emp.department?.name || 'N/A',
-      location: snapEmp.location || emp.workLocation || emp.branch?.name || 'N/A',
+      location: snapEmp.location || emp.workLocationType || emp.branch?.name || 'N/A',
       dateOfJoining: snapEmp.dateOfJoining || formatDateStr(emp.joiningDate),
       dateOfBirth: snapEmp.dateOfBirth || formatDateStr(emp.dateOfBirth),
       bankName: snapEmp.bankName || emp.bankName || 'N/A',
-      accountNo: snapEmp.accountNo || emp.bankAccountNumber || 'N/A',
+      accountNo: snapEmp.accountNo || emp.accountNumber || 'N/A',
       loaDays: Number(payslip.unpaidLeaveDays || 0),
       presentDays: Number(payslip.presentDays || 0),
       panNo: snapEmp.panNo || emp.panNumber || 'N/A',
@@ -830,7 +866,15 @@ router.get(
       `attachment; filename="payslips-${run.year}-${String(run.month).padStart(2, '0')}.zip"`
     );
 
-    const archive = (archiver as any)('zip', { zlib: { level: 9 } });
+    const archive =
+      typeof (archiverPkg as any).ZipArchive === 'function'
+        ? new (archiverPkg as any).ZipArchive({ zlib: { level: 9 } })
+        : (archiverPkg as any)('zip', { zlib: { level: 9 } });
+    archive.on('error', (err: Error) => {
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, message: err.message });
+      }
+    });
     archive.pipe(res);
 
     for (const payslip of run.payslips) {

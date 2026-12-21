@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Mail, Phone, MapPin, Building2, Calendar, Edit3, GitCommit } from 'lucide-react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Mail, Phone, MapPin, Calendar, Edit3, GitCommit, Trash2 } from 'lucide-react';
 import { api, getErrorMessage } from '../../services/api';
 import { useAuth } from '../../hooks/useAuth';
 import { Card } from '../../components/ui/Card';
@@ -24,6 +24,7 @@ const TABS = [
 
 export const EmployeeProfilePage: React.FC = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { user, hasPermission } = useAuth();
   const { showToast } = useToast();
 
@@ -31,8 +32,16 @@ export const EmployeeProfilePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>('Overview');
 
+  const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
+  const [designations, setDesignations] = useState<Array<{ id: string; name: string }>>([]);
+  const [branches, setBranches] = useState<Array<{ id: string; name: string }>>([]);
+  const [managers, setManagers] = useState<Array<{ id: string; firstName: string; lastName: string; employeeId: string }>>([]);
+
   const [editOpen, setEditOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [lifecycleOpen, setLifecycleOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [editForm, setEditForm] = useState<Record<string, string>>({});
   const [lifecycleForm, setLifecycleForm] = useState({
     eventType: 'PROMOTED',
@@ -41,6 +50,10 @@ export const EmployeeProfilePage: React.FC = () => {
     effectiveDate: new Date().toISOString().split('T')[0],
   });
 
+  const canUpdateEmployee = hasPermission('employees:update');
+  const canDeactivateEmployee = hasPermission('employees:deactivate');
+  const canViewFinancial = hasPermission('employees:financial_read');
+
   const loadProfile = async () => {
     setLoading(true);
     try {
@@ -48,12 +61,33 @@ export const EmployeeProfilePage: React.FC = () => {
       const d = res.data.data;
       setEmp(d);
       setEditForm({
+        firstName: d.firstName || '',
+        lastName: d.lastName || '',
+        workEmail: d.workEmail || '',
         phone: d.phone || '',
         personalEmail: d.personalEmail || '',
+        dateOfBirth: d.dateOfBirth ? String(d.dateOfBirth).split('T')[0] : '',
+        gender: d.gender || 'PREFER_NOT_TO_SAY',
         address: d.address || '',
         city: d.city || '',
+        state: d.state || '',
+        postalCode: d.postalCode || '',
         emergencyContactName: d.emergencyContactName || '',
         emergencyContactPhone: d.emergencyContactPhone || '',
+        emergencyContactRelation: d.emergencyContactRelation || '',
+        departmentId: d.departmentId || '',
+        designationId: d.designationId || '',
+        branchId: d.branchId || '',
+        reportingManagerId: d.reportingManagerId || '',
+        employmentType: d.employmentType || 'FULL_TIME',
+        workLocationType: d.workLocationType || 'ONSITE',
+        joiningDate: d.joiningDate ? String(d.joiningDate).split('T')[0] : '',
+        status: d.status || 'ACTIVE',
+        bankName: d.bankName || '',
+        accountHolderName: d.accountHolderName || '',
+        accountNumber: d.accountNumber || '',
+        ifscCode: d.ifscCode || '',
+        panNumber: d.panNumber || '',
       });
     } catch (err) {
       showToast(getErrorMessage(err), 'error');
@@ -66,15 +100,81 @@ export const EmployeeProfilePage: React.FC = () => {
     if (id) loadProfile();
   }, [id]);
 
+  useEffect(() => {
+    if (!canUpdateEmployee) return;
+    Promise.all([
+      api.get('/departments'),
+      api.get('/designations'),
+      api.get('/organization/branches'),
+      api.get('/employees?limit=100'),
+    ])
+      .then(([d, ds, b, emps]) => {
+        setDepartments(d.data.data || []);
+        setDesignations(ds.data.data || []);
+        setBranches(b.data.data || []);
+        setManagers((emps.data.data || []).filter((m: any) => m.id !== id));
+      })
+      .catch(() => {});
+  }, [canUpdateEmployee, id]);
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     try {
-      await api.put(`/employees/${id}`, editForm);
-      showToast('Profile updated');
+      const payload: Record<string, unknown> = canUpdateEmployee
+        ? {
+            firstName: editForm.firstName.trim(),
+            lastName: editForm.lastName.trim(),
+            workEmail: editForm.workEmail.trim(),
+            phone: editForm.phone || null,
+            personalEmail: editForm.personalEmail || '',
+            dateOfBirth: editForm.dateOfBirth || null,
+            gender: editForm.gender || null,
+            address: editForm.address || null,
+            city: editForm.city || null,
+            state: editForm.state || null,
+            postalCode: editForm.postalCode || null,
+            emergencyContactName: editForm.emergencyContactName || null,
+            emergencyContactPhone: editForm.emergencyContactPhone || null,
+            emergencyContactRelation: editForm.emergencyContactRelation || null,
+            departmentId: editForm.departmentId || null,
+            designationId: editForm.designationId || null,
+            branchId: editForm.branchId || null,
+            reportingManagerId: editForm.reportingManagerId || null,
+            employmentType: editForm.employmentType,
+            workLocationType: editForm.workLocationType,
+            joiningDate: editForm.joiningDate || undefined,
+            status: editForm.status,
+            ...(canViewFinancial
+              ? {
+                  bankName: editForm.bankName || null,
+                  accountHolderName: editForm.accountHolderName || null,
+                  accountNumber: editForm.accountNumber || null,
+                  ifscCode: editForm.ifscCode || null,
+                  panNumber: editForm.panNumber || null,
+                }
+              : {}),
+          }
+        : {
+            phone: editForm.phone || null,
+            personalEmail: editForm.personalEmail || '',
+            address: editForm.address || null,
+            city: editForm.city || null,
+            state: editForm.state || null,
+            postalCode: editForm.postalCode || null,
+            emergencyContactName: editForm.emergencyContactName || null,
+            emergencyContactPhone: editForm.emergencyContactPhone || null,
+            emergencyContactRelation: editForm.emergencyContactRelation || null,
+          };
+
+      await api.put(`/employees/${id}`, payload);
+      showToast('Employee profile updated successfully');
       setEditOpen(false);
       loadProfile();
     } catch (err) {
       showToast(getErrorMessage(err), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -90,11 +190,26 @@ export const EmployeeProfilePage: React.FC = () => {
     }
   };
 
+  const handleDeleteEmployee = async () => {
+    setDeleting(true);
+    try {
+      await api.delete(`/employees/${id}`);
+      showToast('Employee removed & login access revoked');
+      setDeleteOpen(false);
+      navigate('/employees');
+    } catch (err) {
+      showToast(getErrorMessage(err), 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   if (loading) return <div className="p-8 text-sm text-[#64748B]">Loading employee profile...</div>;
   if (!emp) return <div className="p-8 text-sm text-[#DC2626]">Employee profile unavailable.</div>;
 
   const isSelf = user?.employee?.id === emp.id;
-  const canEdit = isSelf || hasPermission('employees:update');
+  const canEdit = isSelf || canUpdateEmployee;
+  const canRemove = canDeactivateEmployee && !isSelf;
 
   return (
     <div>
@@ -136,9 +251,14 @@ export const EmployeeProfilePage: React.FC = () => {
                 Edit Details
               </Button>
             )}
-            {hasPermission('employees:update') && (
+            {canUpdateEmployee && (
               <Button icon={<GitCommit className="w-4 h-4" />} onClick={() => setLifecycleOpen(true)}>
                 Lifecycle Action
+              </Button>
+            )}
+            {canRemove && (
+              <Button variant="danger" icon={<Trash2 className="w-4 h-4" />} onClick={() => setDeleteOpen(true)}>
+                Remove
               </Button>
             )}
           </div>
@@ -344,44 +464,265 @@ export const EmployeeProfilePage: React.FC = () => {
         </Card>
       )}
 
-      {/* Edit Modal */}
-      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Update Personal Details">
-        <form onSubmit={handleSaveEdit} className="space-y-3">
-          <input
-            placeholder="Phone"
-            value={editForm.phone || ''}
-            onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-            className="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
-          />
-          <input
-            placeholder="Personal Email"
-            value={editForm.personalEmail || ''}
-            onChange={(e) => setEditForm({ ...editForm, personalEmail: e.target.value })}
-            className="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
-          />
-          <input
-            placeholder="Address"
-            value={editForm.address || ''}
-            onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
-            className="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
-          />
-          <input
-            placeholder="Emergency Contact Name"
-            value={editForm.emergencyContactName || ''}
-            onChange={(e) => setEditForm({ ...editForm, emergencyContactName: e.target.value })}
-            className="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
-          />
-          <input
-            placeholder="Emergency Contact Phone"
-            value={editForm.emergencyContactPhone || ''}
-            onChange={(e) => setEditForm({ ...editForm, emergencyContactPhone: e.target.value })}
-            className="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
-          />
-          <div className="flex justify-end gap-2 pt-2">
+      {/* Edit Modal (Role-aware: full edit for HR/Admin, personal-only for self) */}
+      <Modal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={canUpdateEmployee ? 'Edit Employee Profile' : 'Update Personal Details'}
+        size={canUpdateEmployee ? 'lg' : 'md'}
+      >
+        <form onSubmit={handleSaveEdit} className="space-y-4">
+          {canUpdateEmployee && (
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#155DFC] mb-2">Identity &amp; Contact</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  required
+                  placeholder="First Name *"
+                  value={editForm.firstName || ''}
+                  onChange={(e) => setEditForm({ ...editForm, firstName: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  required
+                  placeholder="Last Name *"
+                  value={editForm.lastName || ''}
+                  onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  required
+                  type="email"
+                  placeholder="Work Email *"
+                  value={editForm.workEmail || ''}
+                  onChange={(e) => setEditForm({ ...editForm, workEmail: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  type="date"
+                  title="Date of Birth"
+                  value={editForm.dateOfBirth || ''}
+                  onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <select
+                  value={editForm.gender || 'PREFER_NOT_TO_SAY'}
+                  onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
+                  <option value="MALE">Male</option>
+                  <option value="FEMALE">Female</option>
+                  <option value="OTHER">Other</option>
+                </select>
+                <input
+                  placeholder="Phone"
+                  value={editForm.phone || ''}
+                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            {canUpdateEmployee && (
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#155DFC] mb-2">Personal &amp; Emergency Info</h4>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {!canUpdateEmployee && (
+                <input
+                  placeholder="Phone"
+                  value={editForm.phone || ''}
+                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+              )}
+              <input
+                type="email"
+                placeholder="Personal Email"
+                value={editForm.personalEmail || ''}
+                onChange={(e) => setEditForm({ ...editForm, personalEmail: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              />
+              <input
+                placeholder="Address"
+                value={editForm.address || ''}
+                onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              />
+              <input
+                placeholder="City"
+                value={editForm.city || ''}
+                onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              />
+              <input
+                placeholder="State"
+                value={editForm.state || ''}
+                onChange={(e) => setEditForm({ ...editForm, state: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              />
+              <input
+                placeholder="Emergency Contact Name"
+                value={editForm.emergencyContactName || ''}
+                onChange={(e) => setEditForm({ ...editForm, emergencyContactName: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              />
+              <input
+                placeholder="Emergency Contact Phone"
+                value={editForm.emergencyContactPhone || ''}
+                onChange={(e) => setEditForm({ ...editForm, emergencyContactPhone: e.target.value })}
+                className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+              />
+            </div>
+          </div>
+
+          {canUpdateEmployee && (
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#155DFC] mb-2">Employment Details</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <select
+                  value={editForm.departmentId || ''}
+                  onChange={(e) => setEditForm({ ...editForm, departmentId: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="">Select Department</option>
+                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+                <select
+                  value={editForm.designationId || ''}
+                  onChange={(e) => setEditForm({ ...editForm, designationId: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="">Select Designation</option>
+                  {designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+                <select
+                  value={editForm.branchId || ''}
+                  onChange={(e) => setEditForm({ ...editForm, branchId: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="">Select Branch</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+                <select
+                  value={editForm.reportingManagerId || ''}
+                  onChange={(e) => setEditForm({ ...editForm, reportingManagerId: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="">No Reporting Manager</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>{m.firstName} {m.lastName} ({m.employeeId})</option>
+                  ))}
+                </select>
+                <select
+                  value={editForm.employmentType || 'FULL_TIME'}
+                  onChange={(e) => setEditForm({ ...editForm, employmentType: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="FULL_TIME">Full Time</option>
+                  <option value="PART_TIME">Part Time</option>
+                  <option value="CONTRACT">Contract</option>
+                  <option value="INTERN">Intern</option>
+                </select>
+                <select
+                  value={editForm.workLocationType || 'ONSITE'}
+                  onChange={(e) => setEditForm({ ...editForm, workLocationType: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="ONSITE">Onsite</option>
+                  <option value="HYBRID">Hybrid</option>
+                  <option value="REMOTE">Remote</option>
+                </select>
+                <input
+                  type="date"
+                  title="Joining Date"
+                  value={editForm.joiningDate || ''}
+                  onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <select
+                  value={editForm.status || 'ACTIVE'}
+                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                >
+                  <option value="ACTIVE">Active</option>
+                  <option value="PROBATION">Probation</option>
+                  <option value="ON_LEAVE">On Leave</option>
+                  <option value="NOTICE_PERIOD">Notice Period</option>
+                  {canDeactivateEmployee && <option value="INACTIVE">Inactive</option>}
+                  {canDeactivateEmployee && <option value="TERMINATED">Terminated</option>}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {canUpdateEmployee && canViewFinancial && (
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#155DFC] mb-2">Financial &amp; Bank Details</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  placeholder="Bank Name"
+                  value={editForm.bankName || ''}
+                  onChange={(e) => setEditForm({ ...editForm, bankName: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  placeholder="Account Holder Name"
+                  value={editForm.accountHolderName || ''}
+                  onChange={(e) => setEditForm({ ...editForm, accountHolderName: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  placeholder="Account Number"
+                  value={editForm.accountNumber || ''}
+                  onChange={(e) => setEditForm({ ...editForm, accountNumber: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  placeholder="IFSC Code"
+                  value={editForm.ifscCode || ''}
+                  onChange={(e) => setEditForm({ ...editForm, ifscCode: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+                <input
+                  placeholder="PAN Number"
+                  value={editForm.panNumber || ''}
+                  onChange={(e) => setEditForm({ ...editForm, panNumber: e.target.value })}
+                  className="px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
             <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
-            <Button type="submit">Save Changes</Button>
+            <Button type="submit" loading={saving}>Save Changes</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Remove Employee Confirmation Modal */}
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Remove Employee"
+        subtitle="This deactivates the employee record, disables their login account, and revokes active sessions."
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#1E293B]">
+            Are you sure you want to remove{' '}
+            <strong>{emp.firstName} {emp.lastName} ({emp.employeeId})</strong>? Historical attendance,
+            leave, and payroll records will be preserved for audit purposes.
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setDeleteOpen(false)}>Cancel</Button>
+            <Button type="button" variant="danger" loading={deleting} onClick={handleDeleteEmployee}>
+              Yes, Remove Employee
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Lifecycle Action Modal */}

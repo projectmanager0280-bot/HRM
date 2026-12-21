@@ -51,18 +51,19 @@ const adjustBalanceSchema = z.object({
   carriedForward: z.number().min(0).optional().default(0),
 });
 
-const calculateLeaveDays = (start: Date, end: Date, isHalfDay: boolean): number => {
+const calculateLeaveDays = (start: Date, end: Date, isHalfDay: boolean, holidayDates: Set<string> = new Set()): number => {
   if (isHalfDay) return 0.5;
-  const s = new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()));
-  const e = new Date(Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()));
+  const s = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()));
+  const e = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
   let count = 0;
   const cursor = new Date(s);
   while (cursor <= e) {
     const day = cursor.getUTCDay();
-    if (day !== 0 && day !== 6) count += 1;
+    const iso = cursor.toISOString().split('T')[0];
+    if (day !== 0 && day !== 6 && !holidayDates.has(iso)) count += 1;
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
-  return Math.max(1, count);
+  return Math.max(0.5, count);
 };
 
 router.get('/types', asyncHandler(async (_req, res) => {
@@ -233,14 +234,26 @@ router.post(
     const end = new Date(endDate);
     if (end < start) throw ApiError.badRequest('End date cannot be before start date');
 
+    const startIso = start.toISOString().split('T')[0];
+    const endIso = end.toISOString().split('T')[0];
+    if (isHalfDay && startIso !== endIso) {
+      throw ApiError.badRequest('Half-day leave must be for a single date');
+    }
+
     const leaveType = await prisma.leaveType.findUnique({ where: { id: leaveTypeId } });
     if (!leaveType || !leaveType.isActive) throw ApiError.badRequest('Invalid or inactive leave type');
     if (isHalfDay && !leaveType.allowHalfDay) {
       throw ApiError.badRequest(`${leaveType.name} does not allow half-day leave`);
     }
 
-    const totalDays = calculateLeaveDays(start, end, isHalfDay);
-    const year = start.getFullYear();
+    const holidays = await prisma.holiday.findMany({
+      where: { date: { gte: start, lte: end } },
+      select: { date: true },
+    });
+    const holidaySet = new Set(holidays.map((h) => h.date.toISOString().split('T')[0]));
+
+    const totalDays = calculateLeaveDays(start, end, isHalfDay, holidaySet);
+    const year = start.getUTCFullYear();
 
     // Check overlap
     const overlap = await prisma.leaveRequest.findFirst({
@@ -255,12 +268,14 @@ router.post(
       throw ApiError.conflict('You already have a leave request overlapping with these dates');
     }
 
-    const balance = await prisma.leaveBalance.findUnique({
+    let balance = await prisma.leaveBalance.findUnique({
       where: { employeeId_leaveTypeId_year: { employeeId: empId, leaveTypeId, year } },
     });
 
-    if (leaveType.isPaid && balance) {
-      const available = balance.allocated + balance.carriedForward - balance.used - balance.pending;
+    if (leaveType.isPaid) {
+      const available = balance
+        ? balance.allocated + balance.carriedForward - balance.used - balance.pending
+        : leaveType.annualQuota;
       if (totalDays > available) {
         throw ApiError.badRequest(`Insufficient ${leaveType.name} balance (available: ${available} days)`);
       }
@@ -288,6 +303,16 @@ router.post(
         await tx.leaveBalance.update({
           where: { id: balance.id },
           data: { pending: { increment: totalDays } },
+        });
+      } else {
+        await tx.leaveBalance.create({
+          data: {
+            employeeId: empId,
+            leaveTypeId,
+            year,
+            allocated: leaveType.annualQuota,
+            pending: totalDays,
+          },
         });
       }
       return reqRecord;
@@ -323,7 +348,16 @@ router.patch(
       where: { id: String(req.params.id) },
       include: {
         leaveType: true,
-        employee: { select: { id: true, userId: true, firstName: true, lastName: true, reportingManagerId: true } },
+        employee: {
+          select: {
+            id: true,
+            userId: true,
+            firstName: true,
+            lastName: true,
+            reportingManagerId: true,
+            departmentId: true,
+          },
+        },
       },
     });
     if (!leaveReq) throw ApiError.notFound('Leave request not found');
@@ -331,7 +365,22 @@ router.patch(
       throw ApiError.badRequest('This leave request is already finalized');
     }
 
+    if (leaveReq.employeeId === user.employeeId && user.role !== 'SUPER_ADMIN') {
+      throw ApiError.forbidden('You cannot approve or reject your own leave request');
+    }
+
     const isHr = user.role === 'SUPER_ADMIN' || user.permissions.includes(PERMISSIONS.LEAVE_APPROVE_HR);
+    const isManagerOfEmployee =
+      Boolean(user.employeeId) &&
+      (leaveReq.employee.reportingManagerId === user.employeeId ||
+        (user.role === 'DEPARTMENT_MANAGER' &&
+          Boolean(user.departmentId) &&
+          leaveReq.employee.departmentId === user.departmentId));
+
+    if (!isHr && !isManagerOfEmployee) {
+      throw ApiError.forbidden('You can only review leave requests for your own team');
+    }
+
     const { action, comment } = req.body;
     const settings = await prisma.companySettings.findUnique({ where: { id: 'default' } });
     const approvalLevels = settings?.leaveApprovalLevels ?? 2;
@@ -342,7 +391,13 @@ router.patch(
     } else if (action === 'REQUEST_CLARIFICATION') {
       nextStatus = 'CLARIFICATION_REQUESTED';
     } else if (action === 'APPROVE') {
-      if (isHr || approvalLevels <= 1 || leaveReq.status === 'MANAGER_APPROVED') {
+      const canFinalApprove =
+        user.role === 'SUPER_ADMIN' ||
+        user.role === 'ADMIN' ||
+        user.role === 'HR_MANAGER' ||
+        approvalLevels <= 1 ||
+        leaveReq.status === 'MANAGER_APPROVED';
+      if (isHr && canFinalApprove) {
         nextStatus = 'APPROVED';
       } else {
         nextStatus = 'MANAGER_APPROVED';

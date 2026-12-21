@@ -42,7 +42,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             {t.type === 'success' && <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" />}
             {t.type === 'error' && <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />}
             {t.type === 'info' && <Info className="w-5 h-5 text-[#155DFC] shrink-0 mt-0.5" />}
-            <span className="flex-1">{t.message}</span>
+            <span className="flex-1 min-w-0 break-words max-h-36 overflow-y-auto text-xs leading-relaxed">
+              {t.message}
+            </span>
             <button
               onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
               className="text-slate-400 hover:text-slate-600 cursor-pointer"

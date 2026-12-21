@@ -78,9 +78,9 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
 }) => {
   if (!data) return null;
 
-  const primary = data.company.primaryColor || '#211C36';
-  const textColor = data.company.textColor || '#1E293B';
-  const borderColor = data.company.borderColor || '#CBD5E1';
+  const primary = data.company.primaryColor || '#0B1F52';
+  const textColor = '#000000';
+  const borderColor = '#000000';
 
   const addressLines = (data.company.address || '')
     .split(/\r?\n/)
@@ -129,153 +129,155 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
           </Button>
         </div>
 
-        {/* Excel-faithful Payslip Sheet (always white background, print-color-adjust exact) */}
+        {/* Exact Zulu Technologies Reference Payslip Sheet */}
         <div
-          className="bg-white p-6 rounded border shadow-sm overflow-x-auto"
+          className="bg-white p-4 overflow-x-auto"
           style={{
             color: textColor,
-            borderColor,
             WebkitPrintColorAdjust: 'exact',
             printColorAdjust: 'exact',
           }}
         >
-          {/* Company Header */}
-          <div className="flex items-start justify-between gap-4 pb-4">
-            <div className="flex-shrink-0">
-              {data.company.logoUrl ? (
+          <div className="border-2 border-black">
+            {/* Company Header */}
+            <div className="flex items-center justify-between gap-4 px-3 py-3 border-b border-black">
+              <div className="flex-shrink-0">
                 <img
-                  src={data.company.logoUrl}
+                  src={data.company.logoUrl || '/images/zulu-logo.png'}
                   alt={data.company.companyName}
-                  className="max-h-16 max-w-[180px] object-contain"
+                  className="max-h-20 max-w-[210px] object-contain"
                 />
-              ) : null}
-            </div>
-            <div className="text-right text-xs leading-relaxed">
-              <div className="text-base font-bold uppercase" style={{ color: primary }}>
-                {data.company.companyName}
               </div>
-              {addressLines.map((line, i) => (
-                <div key={i}>{line}</div>
-              ))}
-              {(data.company.phone || data.company.website) && (
-                <div>
-                  {[data.company.phone ? `Phone: ${data.company.phone}` : '', data.company.website]
-                    .filter(Boolean)
-                    .join(' | ')}
+              <div className="text-right text-xs font-bold leading-snug text-black">
+                <div className="text-sm font-bold uppercase mb-0.5">
+                  {data.company.companyName}
                 </div>
-              )}
+                {addressLines.map((line, i) => (
+                  <div key={i}>{line}</div>
+                ))}
+                {(data.company.phone || data.company.website) && (
+                  <div>
+                    {[data.company.phone ? `Phone: ${data.company.phone}` : '', data.company.website]
+                      .filter(Boolean)
+                      .join(' | ')}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Month Banner */}
-          <div
-            className="text-center font-bold text-xs py-1.5 tracking-wide"
-            style={{ backgroundColor: primary, color: '#FFFFFF' }}
-          >
-            PAYSLIP FOR THE MONTH OF {data.monthName} - {data.year}
-          </div>
+            {/* White separator gap matching reference PDF */}
+            <div className="h-3 border-b border-black bg-white" />
 
-          {/* Employee Information Table */}
-          <table className="w-full border-collapse text-xs" style={{ borderColor }}>
-            <tbody>
-              {[
-                ['Emp Name', data.employee.empName, 'Emp ID', data.employee.empId],
-                ['Designation', data.employee.designation, 'Department', data.employee.department],
-                ['Location', data.employee.location, 'Date of Joining', data.employee.dateOfJoining],
-                ['Date of Birth', data.employee.dateOfBirth, 'Bank Name', data.employee.bankName],
-                ['LOA Days', String(data.employee.loaDays), 'A/C No', data.employee.accountNo],
-                ['Present Days', String(data.employee.presentDays), 'PAN No', data.employee.panNo],
-                ...(data.variant === 'WITH_PF'
-                  ? [['UAN No', data.employee.uanNo || 'N/A', 'PF No', data.employee.pfNo || 'N/A']]
-                  : []),
-              ].map(([l1, v1, l2, v2], idx) => (
-                <tr key={idx}>
-                  <td className="border px-2 py-1 font-semibold w-[18%]" style={{ borderColor }}>
-                    {l1}
-                  </td>
-                  <td className="border px-2 py-1 w-[32%]" style={{ borderColor }}>
-                    {v1}
-                  </td>
-                  <td className="border px-2 py-1 font-semibold w-[18%]" style={{ borderColor }}>
-                    {l2}
-                  </td>
-                  <td className="border px-2 py-1 w-[32%]" style={{ borderColor }}>
-                    {v2}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            {/* Month Banner */}
+            <div
+              className="text-center font-bold text-xs py-1.5 tracking-wide border-b border-black"
+              style={{ backgroundColor: primary, color: '#FFFFFF' }}
+            >
+              PAYSLIP FOR THE MONTH OF {data.monthName} - {data.year}
+            </div>
 
-          {/* Earnings & Deductions Table */}
-          <table className="w-full border-collapse text-xs" style={{ borderColor }}>
-            <thead>
-              <tr style={{ backgroundColor: primary, color: '#FFFFFF' }}>
-                <th className="border px-2 py-1.5 text-left w-[32%]" style={{ borderColor }}>
-                  Components
-                </th>
-                <th className="border px-2 py-1.5 text-right w-[18%]" style={{ borderColor }}>
-                  Salary (Rs.)
-                </th>
-                <th className="border px-2 py-1.5 text-left w-[32%]" style={{ borderColor }}>
-                  Deductions
-                </th>
-                <th className="border px-2 py-1.5 text-right w-[18%]" style={{ borderColor }}>
-                  (Rs.)
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {earningsRows.map(([eLabel, eVal], idx) => {
-                const ded = deductionsRows[idx];
-                return (
-                  <tr key={eLabel}>
-                    <td className="border px-2 py-1" style={{ borderColor }}>
-                      {eLabel}
+            {/* Employee Information Table */}
+            <table className="w-full border-collapse text-xs">
+              <tbody>
+                {[
+                  ['Emp Name', data.employee.empName, 'Emp ID', data.employee.empId],
+                  ['Designation', data.employee.designation, 'Department', data.employee.department],
+                  ['Location', data.employee.location, 'Date of Joining', data.employee.dateOfJoining],
+                  ['Date of Birth', data.employee.dateOfBirth, 'Bank Name', data.employee.bankName],
+                  ['LOA Days', String(data.employee.loaDays), 'A/C No', data.employee.accountNo],
+                  ['Present Days', String(data.employee.presentDays), 'PAN No', data.employee.panNo],
+                  ...(data.variant === 'WITH_PF'
+                    ? [['UAN No', data.employee.uanNo || 'N/A', 'PF No', data.employee.pfNo || 'N/A']]
+                    : []),
+                ].map(([l1, v1, l2, v2], idx) => (
+                  <tr key={idx}>
+                    <td className="border-b border-r px-2 py-1 w-[22%]" style={{ borderColor }}>
+                      {l1}
                     </td>
-                    <td className="border px-2 py-1 text-right tabular-nums" style={{ borderColor }}>
-                      {fmt(eVal)}
+                    <td className="border-b border-r px-2 py-1 w-[28%]" style={{ borderColor }}>
+                      {v1}
                     </td>
-                    <td className="border px-2 py-1" style={{ borderColor }}>
-                      {ded ? ded[0] : ''}
+                    <td className="border-b border-r px-2 py-1 w-[22%]" style={{ borderColor }}>
+                      {l2}
                     </td>
-                    <td className="border px-2 py-1 text-right tabular-nums" style={{ borderColor }}>
-                      {ded ? fmt(ded[1]) : ''}
+                    <td className="border-b px-2 py-1 w-[28%]" style={{ borderColor }}>
+                      {v2}
                     </td>
                   </tr>
-                );
-              })}
+                ))}
+              </tbody>
+            </table>
 
-              {/* Totals Row */}
-              <tr className="font-bold" style={{ backgroundColor: primary, color: '#FFFFFF' }}>
-                <td className="border px-2 py-1.5" style={{ borderColor }}>
-                  Total Earnings
-                </td>
-                <td className="border px-2 py-1.5 text-right tabular-nums" style={{ borderColor }}>
-                  {fmt(data.earnings.totalEarnings)}
-                </td>
-                <td className="border px-2 py-1.5" style={{ borderColor }}>
-                  Total Deductions
-                </td>
-                <td className="border px-2 py-1.5 text-right tabular-nums" style={{ borderColor }}>
-                  {fmt(data.deductions.totalDeductions)}
-                </td>
-              </tr>
+            {/* Earnings & Deductions Table */}
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr style={{ backgroundColor: primary, color: '#FFFFFF' }}>
+                  <th className="border-b border-r border-black px-2 py-1.5 text-left w-[32%]">
+                    Components
+                  </th>
+                  <th className="border-b border-r border-white px-2 py-1.5 text-right w-[18%]">
+                    Salary (Rs.)
+                  </th>
+                  <th className="border-b border-r border-black px-2 py-1.5 text-left w-[32%]">
+                    Deductions
+                  </th>
+                  <th className="border-b px-2 py-1.5 text-right w-[18%]" style={{ borderColor }}>
+                    (Rs.)
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {earningsRows.map(([eLabel, eVal], idx) => {
+                  const ded = deductionsRows[idx];
+                  return (
+                    <tr key={eLabel}>
+                      <td className="border-b border-r px-2 py-1" style={{ borderColor }}>
+                        {eLabel}
+                      </td>
+                      <td className="border-b border-r px-2 py-1 text-right tabular-nums" style={{ borderColor }}>
+                        {fmt(eVal)}
+                      </td>
+                      <td className="border-b border-r px-2 py-1" style={{ borderColor }}>
+                        {ded ? ded[0] : ''}
+                      </td>
+                      <td className="border-b px-2 py-1 text-right tabular-nums" style={{ borderColor }}>
+                        {ded ? fmt(ded[1]) : ''}
+                      </td>
+                    </tr>
+                  );
+                })}
 
-              {/* Net Salary Row */}
-              <tr className="font-bold text-sm" style={{ backgroundColor: primary, color: '#FFFFFF' }}>
-                <td colSpan={3} className="border px-2 py-1.5" style={{ borderColor }}>
-                  Net Salary
-                </td>
-                <td className="border px-2 py-1.5 text-right tabular-nums" style={{ borderColor }}>
-                  {fmt(data.netSalary)}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                {/* Totals Row */}
+                <tr className="font-bold" style={{ backgroundColor: primary, color: '#FFFFFF' }}>
+                  <td className="border-b border-r border-black px-2 py-2 text-center">
+                    Total Earnings
+                  </td>
+                  <td className="border-b border-r border-white px-2 py-2 text-right tabular-nums">
+                    {fmt(data.earnings.totalEarnings)}
+                  </td>
+                  <td className="border-b border-r border-black px-2 py-2 text-center">
+                    Total Deductions
+                  </td>
+                  <td className="border-b px-2 py-2 text-right tabular-nums" style={{ borderColor }}>
+                    {fmt(data.deductions.totalDeductions)}
+                  </td>
+                </tr>
 
-          {/* Footer */}
-          <div className="text-center text-[11px] italic pt-4">
+                {/* Net Salary Row */}
+                <tr className="font-bold text-sm" style={{ backgroundColor: primary, color: '#FFFFFF' }}>
+                  <td colSpan={3} className="border-r border-white px-2 py-2 text-center">
+                    Net Salary
+                  </td>
+                  <td className="px-2 py-2 text-right tabular-nums">
+                    {fmt(data.netSalary)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Footer (left-aligned, regular text matching reference PDF) */}
+          <div className="text-left text-xs text-slate-700 pt-4">
             This is a computer generated statement and does not required signature and company seal
           </div>
         </div>

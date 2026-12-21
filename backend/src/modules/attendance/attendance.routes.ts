@@ -313,6 +313,9 @@ router.post(
 
     const checkInDate = checkIn ? new Date(checkIn) : null;
     const checkOutDate = checkOut ? new Date(checkOut) : null;
+    if (checkInDate && checkOutDate && checkOutDate <= checkInDate) {
+      throw ApiError.badRequest('Check-out time must be after check-in time');
+    }
     let totalWorkingMinutes = 0;
     if (checkInDate && checkOutDate) {
       totalWorkingMinutes = Math.max(

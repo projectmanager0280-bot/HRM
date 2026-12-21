@@ -43,7 +43,7 @@ export const LoginPage: React.FC = () => {
         {/* Clean Brand Header */}
         <div className="flex flex-col items-center mb-7">
           <div className="w-11 h-11 rounded-xl bg-[#0B223D] flex items-center justify-center shadow-sm mb-3">
-            <span className="text-white font-bold text-lg tracking-tight">P</span>
+            <span className="text-white font-bold text-lg tracking-tight">Z</span>
           </div>
           <h1 className="text-xl font-bold text-[#0B223D] tracking-tight">Sign in to Zulu HRM</h1>
           <p className="text-xs text-[#64748B] mt-1">Work email or Employee ID</p>
@@ -52,7 +52,7 @@ export const LoginPage: React.FC = () => {
         {/* Clean Sign-In Card */}
         <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_4px_20px_rgba(11,34,61,0.04)] p-7">
           {error && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-[#DC2626] font-medium">
+            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-[#DC2626] font-medium break-words overflow-hidden">
               {error}
             </div>
           )}

@@ -346,13 +346,31 @@ export const PayrollPage: React.FC = () => {
                   <span>Gross: ₹{ps.grossEarnings.toLocaleString()}</span>
                   <span>Deductions: ₹{ps.totalDeductions.toLocaleString()}</span>
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={<Eye className="w-4 h-4" />}
+                    onClick={() => openPreview(ps.id, ps.payslipNumber)}
+                  >
+                    Preview
+                  </Button>
+                  <Button
+                    size="sm"
+                    icon={<Download className="w-4 h-4" />}
+                    onClick={() => downloadPdf(ps.id, ps.payslipNumber)}
+                  >
+                    PDF
+                  </Button>
+                </div>
                 <Button
-                  variant="outline"
-                  className="w-full"
-                  icon={<Download className="w-4 h-4" />}
-                  onClick={() => downloadPdf(ps.id, ps.payslipNumber)}
+                  variant="secondary"
+                  size="sm"
+                  className="w-full mt-2"
+                  icon={<FileSpreadsheet className="w-4 h-4" />}
+                  onClick={() => downloadExcel(ps.id, ps.payslipNumber)}
                 >
-                  Download PDF Payslip
+                  Download Excel (.xlsx)
                 </Button>
               </Card>
             ))
@@ -414,13 +432,31 @@ export const PayrollPage: React.FC = () => {
 
           {selectedRun && (
             <Card>
-              <div className="flex justify-between items-center mb-4">
+              <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
                 <h3 className="text-sm font-bold text-[#0B223D]">
                   Payslips for {String(selectedRun.month).padStart(2, '0')}/{selectedRun.year}
                 </h3>
-                <button onClick={() => setSelectedRun(null)} className="text-xs text-[#64748B] hover:underline cursor-pointer">
-                  Close
-                </button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<Archive className="w-3.5 h-3.5" />}
+                    onClick={() => downloadBulkZip(selectedRun.id, 'pdf')}
+                  >
+                    PDF ZIP
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<Archive className="w-3.5 h-3.5" />}
+                    onClick={() => downloadBulkZip(selectedRun.id, 'excel')}
+                  >
+                    Excel ZIP
+                  </Button>
+                  <button onClick={() => setSelectedRun(null)} className="text-xs text-[#64748B] hover:underline cursor-pointer ml-2">
+                    Close
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -431,7 +467,7 @@ export const PayrollPage: React.FC = () => {
                       <th className="p-2.5">Gross</th>
                       <th className="p-2.5">Deductions</th>
                       <th className="p-2.5">Net Pay</th>
-                      <th className="p-2.5">PDF</th>
+                      <th className="p-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
@@ -442,9 +478,15 @@ export const PayrollPage: React.FC = () => {
                         <td className="p-2.5">₹{ps.grossEarnings.toLocaleString()}</td>
                         <td className="p-2.5">₹{ps.totalDeductions.toLocaleString()}</td>
                         <td className="p-2.5 font-bold text-[#155DFC]">₹{ps.netSalary.toLocaleString()}</td>
-                        <td className="p-2.5">
-                          <button onClick={() => downloadPdf(ps.id, ps.payslipNumber)} className="text-[#155DFC] hover:underline cursor-pointer">
-                            Download
+                        <td className="p-2.5 text-right space-x-3 whitespace-nowrap">
+                          <button onClick={() => openPreview(ps.id, ps.payslipNumber)} className="text-[#0B223D] font-medium hover:underline cursor-pointer">
+                            Preview
+                          </button>
+                          <button onClick={() => downloadPdf(ps.id, ps.payslipNumber)} className="text-[#155DFC] font-medium hover:underline cursor-pointer">
+                            PDF
+                          </button>
+                          <button onClick={() => downloadExcel(ps.id, ps.payslipNumber)} className="text-[#16A34A] font-medium hover:underline cursor-pointer">
+                            Excel
                           </button>
                         </td>
                       </tr>

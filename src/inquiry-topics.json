@@ -1,0 +1,50 @@
+[
+  {
+    "id": "software-development",
+    "label": "Software Development"
+  },
+  {
+    "id": "digital-transformation",
+    "label": "Digital Transformation"
+  },
+  {
+    "id": "cloud-solutions",
+    "label": "Cloud Solutions"
+  },
+  {
+    "id": "quality-engineering",
+    "label": "Quality Engineering & Testing"
+  },
+  {
+    "id": "it-consulting",
+    "label": "IT Consulting"
+  },
+  {
+    "id": "it-staffing",
+    "label": "IT Staffing & Talent Solutions"
+  },
+  {
+    "id": "data-engineering",
+    "label": "Data Engineering & Analytics"
+  },
+  {
+    "id": "ai-automation",
+    "label": "Artificial Intelligence & Automation"
+  },
+  {
+    "id": "enterprise-applications",
+    "label": "Enterprise Application Solutions"
+  },
+  {
+    "id": "cybersecurity",
+    "label": "Cybersecurity"
+  },
+  {
+    "id": "careers",
+    "label": "Careers"
+  },
+  {
+    "id": "other",
+    "label": "Something else"
+  }
+]

@@ -60,9 +60,13 @@ export const TasksPage: React.FC = () => {
   const addComment = async (taskId: string) => {
     const content = window.prompt('Add comment:');
     if (!content) return;
-    await api.post(`/tasks/${taskId}/comments`, { content });
-    showToast('Comment added');
-    loadTasks();
+    try {
+      await api.post(`/tasks/${taskId}/comments`, { content });
+      showToast('Comment added');
+      loadTasks();
+    } catch (err) {
+      showToast(getErrorMessage(err), 'error');
+    }
   };
 
   return (

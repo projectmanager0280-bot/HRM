@@ -204,9 +204,13 @@ export const OnboardingPage: React.FC = () => {
                     size="sm"
                     icon={<CheckSquare className="w-4 h-4" />}
                     onClick={async () => {
-                      await api.patch(`/onboarding/offboarding/${off.id}/finalize`, {});
-                      showToast('Offboarding finalized and employee moved to alumni');
-                      loadData();
+                      try {
+                        await api.patch(`/onboarding/offboarding/${off.id}/finalize`, {});
+                        showToast('Offboarding finalized and employee moved to alumni');
+                        loadData();
+                      } catch (err) {
+                        showToast(getErrorMessage(err), 'error');
+                      }
                     }}
                   >
                     Finalize Exit &amp; Settlement

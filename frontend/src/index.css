@@ -45,6 +45,12 @@
     -webkit-text-fill-color: #1E293B;
     transition: background-color 5000s ease-in-out 0s;
   }
+
+  /* Hide native Edge/IE password reveal icon so it doesn't duplicate our custom toggle */
+  input[type='password']::-ms-reveal,
+  input[type='password']::-ms-clear {
+    display: none;
+  }
 }
 
 .bg-zulu-gradient {
